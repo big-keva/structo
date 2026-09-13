@@ -11,6 +11,8 @@
 # include <shared_mutex>
 # include <stdexcept>
 # include <thread>
+# include <unistd.h>
+# include <sys/resource.h>
 
 namespace structo {
 namespace indexer {
@@ -117,6 +119,7 @@ namespace fusion  {
   void  ContentsIndex::MergerThreadFunc()
   {
     pthread_setname_np( pthread_self(), "merger::Thread" );
+    setpriority( PRIO_PROCESS, 0, 12 );
 
   // first merge index to the storage
   // then try open the new static index from the storage
