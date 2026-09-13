@@ -1,4 +1,5 @@
 # include "../../indexer/dynamic-contents.hpp"
+# include "../../indexer/dynamic-contents.hpp"
 # include "override-entities.hpp"
 # include "dynamic-entities.hpp"
 # include "dynamic-chains.hpp"
@@ -27,7 +28,10 @@ namespace dynamic {
     ContentsIndex(
       uint32_t maxEntities,
       uint64_t maxAllocate, mtc::api<IStorage::IIndexStore> outputStorage );
-   ~ContentsIndex() {  contents.StopIt();  }
+   ~ContentsIndex()
+    {
+      contents.StopIt();
+    }
 
   public:
     auto  GetEntity( EntityId ) const -> mtc::api<const IEntity> override;
@@ -61,7 +65,7 @@ namespace dynamic {
 
     EntTable&                       entities;
     Contents&                       contents;
-    Bitmap<Allocator>               shadowed;
+    Bitmap<Allocator>               stashSet;
 
   };
 
@@ -177,7 +181,7 @@ namespace dynamic {
     pStorage( storageSink ),
     entities( *memArena.Create<EntTable>( maxEntities, this, pStorage != nullptr ? pStorage->Packages() : nullptr ) ),
     contents( *memArena.Create<Contents>() ),
-    shadowed( maxEntities, memArena.get_allocator<char>() )
+    stashSet( maxEntities, memArena.get_allocator<char>() )
   {
   }
 
@@ -195,7 +199,7 @@ namespace dynamic {
   {
     uint32_t  del_id = entities.DelEntity( id );
 
-    return del_id != (uint32_t)-1 ? shadowed.Set( del_id ), true : false;
+    return del_id != (uint32_t)-1 ? stashSet.Set( del_id ), true : false;
   }
 
   auto  ContentsIndex::SetEntity( EntityId id, const mtc::span<const EntryView>& keys,
@@ -222,11 +226,18 @@ namespace dynamic {
 
   // check if any entities deleted
     if ( del_id != uint32_t(-1) )
-      shadowed.Set( del_id );
+      stashSet.Set( del_id );
 
   // process contents indexing
-    for ( auto& next: keys )
-      contents.Insert( next.key, ent_id, next.val, next.bid );
+    try
+    {
+      for ( auto& next: keys )
+        contents.Insert( next.key, ent_id, next.val, next.bid );
+    }
+    catch ( const std::invalid_argument& )
+    {
+      throw;
+    }
 
     return Override::Entity( entity.ptr() ).Bundle( bodies, entity->GetPackPos() );
   }
@@ -238,8 +249,8 @@ namespace dynamic {
 
   void  ContentsIndex::StashEntity( EntityId id )
   {
-    if ( uint32_t del_id = entities.DelEntity( id ); del_id != (uint32_t)-1 )
-      shadowed.Set( del_id );
+    if ( auto getdoc = entities.GetEntity( id ); getdoc != nullptr )
+      stashSet.Set( getdoc->GetIndex() );
   }
 
   auto  ContentsIndex::GetKeyBlock( const std::string_view& key ) const -> mtc::api<IEntities>
@@ -282,9 +293,13 @@ namespace dynamic {
       throw std::logic_error( "output storage is not defined, but Commit() was called" );
 
   // finalize keys thread and remove all the deleted elements from lists
-    contents.StopIt().Remove( shadowed );
+    contents.StopIt().Remove( stashSet );
 
 //    contents.VerifyIds( GetMaxIndex() );
+  // if index is not empty, commit it
+    if ( entities.GetEntityCount() == 0 )
+      return nullptr;
+
   // store entities table
     entities.Serialize( pStorage->Entities().ptr() );
 
@@ -316,7 +331,7 @@ namespace dynamic {
 
   auto  ContentsIndex::Entities::Find( uint32_t id ) -> Reference
   {
-    while ( pchain != nullptr && (pchain->entity < id || parent->shadowed.Get( pchain->entity )) )
+    while ( pchain != nullptr && (pchain->entity < id || parent->stashSet.Get( pchain->entity )) )
       pchain = pchain->p_next.load();
 
     if ( pchain != nullptr )
