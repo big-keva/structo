@@ -117,6 +117,14 @@ namespace commit  {
       auto  target = source->Commit();    // serialize the dynamic index itself
       auto  exlock = mtc::make_unique_lock( swLock );
 
+    // check if index is empty
+      if ( target == nullptr )
+      {
+        if ( notify != nullptr )
+          notify( this, Notify::Event::Canceled );
+        return s_wait.notify_all();
+      }
+
     // serialize accumulated changes, dispose old index and open new static
       hpatch.Commit( serial = target );
         source = nullptr;
@@ -312,7 +320,7 @@ namespace commit  {
   auto  ContentsIndex::Commit() -> mtc::api<IStorage::ISerialized>
   {
     auto  exlock = mtc::make_unique_lock( s_lock );
-      s_wait.wait( exlock, [&](){  return serial != nullptr;  } );
+      s_wait.wait( exlock );
     return serial;
   }
 
