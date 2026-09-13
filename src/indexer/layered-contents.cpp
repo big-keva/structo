@@ -1,9 +1,10 @@
 # include "../../indexer/layered-contents.hpp"
 # include "../../indexer/static-contents.hpp"
-# include "../../indexer/dynamic-contents.hpp"
 # include "../../exceptions.hpp"
 # include "../../compat.hpp"
+# include "pause.hpp"
 # include "override-entities.hpp"
+# include "contents-list.hpp"
 # include "commit-contents.hpp"
 # include "merger-contents.hpp"
 # include "object-holders.hpp"
@@ -11,7 +12,6 @@
 # include <mtc/recursive_shared_mutex.hpp>
 # include <shared_mutex>
 # include <cmath>
-#include <mtc/bitset.h>
 
 namespace structo {
 namespace indexer {
@@ -37,6 +37,7 @@ namespace layered {
       uint32_t                  uLower;
       uint32_t                  uUpper;
       uint32_t                  dwSets = 0;
+      std::atomic_long          inside = 0;
 
     public:
       IndexEntry( uint32_t lo ): uLower( lo ) {}
@@ -76,6 +77,7 @@ namespace layered {
   public:
     ContentsIndex( const mtc::api<IContentsIndex>* indices, size_t count );
     ContentsIndex( const mtc::api<IStorage>&, const dynamic::Settings& );
+   ~ContentsIndex();
 
     auto  StartMonitor( const std::chrono::seconds& mergeMonitorDelay ) -> ContentsIndex*;
 
@@ -118,7 +120,6 @@ namespace layered {
 
   // index manager - lock-free list
     AtomicEntry               layers = nullptr;
-    mtc::api<IContentsIndex>  pre_ix;           // предварительно зарезервированный динамический индекс
 
   // event manager - the events are processed after the index
   // asyncronous action is performed
@@ -245,10 +246,13 @@ namespace layered {
       layers.store( new IndexEntry( dwLower, dynamic::Index().Set( dynamic ).Set( dynSet ).Create(), layers.load() ) );
         layers.load()->uUpper = uint32_t(-1);
         layers.load()->dwSets = 1;
-
-    // create one more dynamic index with new storage
-      pre_ix = dynamic::Index().Set( istore->CreateStore() ).Set( dynSet ).Create();
     }
+  }
+
+  ContentsIndex::~ContentsIndex()
+  {
+    for ( auto player = layers.load(); player != nullptr; player = player->pChain.load() )
+      backEnt.emplace_back( player, time_point() );
   }
 
   auto  ContentsIndex::StartMonitor( const std::chrono::seconds& mergeMonitorDelay ) -> ContentsIndex*
@@ -317,12 +321,30 @@ namespace layered {
     if ( player == nullptr )
       throw std::logic_error( "index flakes are not initialized" );
 
-    for ( ; ; )
+    for ( ; ; player = layers.load() )
     {
+      class WritersGuard
+      {
+        std::atomic_long& wcount;
+
+      public:
+        WritersGuard( std::atomic_long& wc ): wcount( wc )
+          {  wcount.fetch_add( 1, std::memory_order_relaxed );  }
+       ~WritersGuard()
+          {  wcount.fetch_sub( 1, std::memory_order_release );  }
+      };
+
       // try SetEntity(...) to the last index in the chain;
       try
       {
-        if ( auto thedoc = player->pIndex->SetEntity( id, keys, xtra, beef ); thedoc != nullptr )
+        auto  thedoc = mtc::api<const IEntity>();
+        auto  wguard = WritersGuard( player->inside );
+
+      // protect index modification from rotation on commit
+        if ( layers.load() != player )
+          continue;
+
+        if ( thedoc = player->pIndex->SetEntity( id, keys, xtra, beef ); thedoc != nullptr )
         {
 /*          auto  dwhash = std::hash<std::string_view>()( id );
           auto  hindex = dwhash & (hashLen - 1);
@@ -343,18 +365,17 @@ namespace layered {
       catch ( const index_overflow& /*xo*/ )
       {
       // create new entry for dynamic index and mark as non-mergeable
+        auto  pre_ix = dynamic::Index().Set( istore->CreateStore() ).Set( dynSet ).Create();
         auto  newptr = std::make_unique<IndexEntry>( player->uUpper + 1, uint32_t(-1), pre_ix, player );
           newptr->dwSets = 1;
 
       // try rotate index; if already rotated by another thread, continue attempts
-      // to insert entity
         if ( !layers.compare_exchange_strong( player, newptr.get() ) )
           continue;
 
-      // if replaced, reallocate the new dynamic index
-        pre_ix = dynamic::Index()
-          .Set( dynSet )
-          .Set( istore->CreateStore() ).Create();
+      // wait until all the modifications done
+        while ( player->inside != 0 )
+          PLATFORM_PAUSE();
 
       // change index to commiter
         player->uUpper = player->uLower + player->pIndex->GetMaxIndex() - 1;
@@ -364,12 +385,11 @@ namespace layered {
               {  evQueue.emplace_back( to, event );  } );
             evEvent.notify_one();
           } );
-        player = newptr.release();
+        newptr.release();
       }
       // on already rotated, repeat with reloaded
       catch ( const index_readonly& /*xr*/ )
       {
-        player = layers.load();
       }
     }
   }
@@ -395,9 +415,30 @@ namespace layered {
 
   auto  ContentsIndex::Commit() -> mtc::api<IStorage::ISerialized>
   {
-    for ( auto player = layers.load(); player != nullptr; player = player->pChain.load() )
+    if ( !rdOnly )
     {
-// !!!
+    // create new entry for dynamic index and mark as non-mergeable
+      auto  pre_ix = dynamic::Index().Set( istore->CreateStore() ).Set( dynSet ).Create();
+      auto  player = layers.load( std::memory_order_acquire );
+      auto  newptr = std::make_unique<IndexEntry>( player->uUpper + 1, uint32_t(-1), pre_ix, player );
+        newptr->dwSets = 1;
+
+    // rotate index
+      while ( !layers.compare_exchange_strong( player, newptr.get() ) )
+        newptr->pChain = player;
+
+    // change index to commiter
+      player->uUpper = player->uLower + player->pIndex->GetMaxIndex() - 1;
+      player->pIndex = commit::Contents().Create( player->pIndex, [this]( void* to, Notify::Event event )
+        {
+          mtc::interlocked( mtc::make_unique_lock( evMutex ), [&]()
+            {  evQueue.emplace_back( to, event );  } );
+          evEvent.notify_one();
+        } );
+
+    // commit the indices except the last dynamic rotated
+      for ( player = newptr.release()->pChain; player != nullptr; player = player->pChain.load() )
+        player->pIndex->Commit();
     }
     return nullptr;
   }
@@ -455,10 +496,15 @@ namespace layered {
 
   auto  ContentsIndex::ListContents( const std::string_view& key ) -> mtc::api<IContentsList>
   {
-    /*!!!
-    return listContents( key, MakeObjectHolder( mtc::api( (const Iface*)this ),
-      std::move( mtc::make_shared_lock( ixlock ) ) ) );
-     */
+    auto  contents = std::vector<mtc::api<IContentsIndex::IContentsList>>();
+    auto  nextList = mtc::api<IContentsIndex::IContentsList>();
+
+    for ( auto player = layers.load(); player != nullptr; player = player->pChain.load() )
+      if ( (nextList = player->pIndex->ListContents( key )) != nullptr )
+        contents.emplace_back( nextList );
+
+    return contents.size() > 1 ? new ContentsList( contents, this ) :
+           contents.size() > 0 ? contents.front() : nullptr;
   }
 
   void  ContentsIndex::MergeMonitor( const std::chrono::seconds& startDelay )
@@ -525,20 +571,22 @@ namespace layered {
           case Notify::Event::Canceled:
             {
               auto  toswap = ppswap->load();
-              auto  backup = toswap->backup;
-              auto  pplink = &backup->pChain;
 
-            // check if valid
-              if ( backup == nullptr )
-                throw std::logic_error( "strange event with nullptr backup value @" __FILE__ ":" LINE_STRING "!" );
+            // check if link backup
+              if ( auto backup = toswap->backup; backup != nullptr )
+              {
+                auto  pplink = &backup->pChain;
 
-            // link backup
-              while ( pplink->load() != nullptr )
-                pplink = &pplink->load()->pChain;
-              pplink->store( toswap->pChain.load( std::memory_order_acquire ), std::memory_order_relaxed );
+                while ( pplink->load() != nullptr )
+                  pplink = &pplink->load()->pChain;
+                pplink->store( toswap->pChain.load( std::memory_order_acquire ), std::memory_order_relaxed );
 
-            // remove swapped index
-              ppswap->store( backup, std::memory_order_release );
+              // remove swapped index from chain
+                ppswap->store( backup, std::memory_order_release );
+              }
+                else
+            // backup is empty, just remove the record from a list
+              ppswap->store( toswap->pChain.load(), std::memory_order_relaxed );
 
               backEnt.emplace_back( toswap, clock_type::now() );
             }
@@ -567,8 +615,8 @@ namespace layered {
                 --mergers;
                   evEvent.notify_one();
               } )
-//              .Set( canContinue )
-            .Set( [nbytes = uint64_t(0), tstart = std::chrono::high_resolution_clock::time_point()]( uint32_t addLen ) mutable
+//            .Set( canContinue )
+/*            .Set( [nbytes = uint64_t(0), tstart = std::chrono::high_resolution_clock::time_point()]( uint32_t addLen ) mutable
               {
                 if ( tstart == std::chrono::high_resolution_clock::time_point() )
                   return (void)(nbytes = addLen, tstart = std::chrono::high_resolution_clock::now());
@@ -589,7 +637,7 @@ namespace layered {
                   nbytes = 0;
                   tstart = tfinal;
                 }
-              } )
+              } )*/
             .Set( istore->CreateStore() );
 
         // fill merger list
@@ -636,24 +684,33 @@ namespace layered {
       auto  weight = double(0);
       auto  sqSumm = double(0);
 
-      // Считаем сумму весов и сумму квадратов весов только внутри интервала
+    // Считаем сумму весов и сумму квадратов весов только внутри интервала
       for ( size_t i = from; i <= to; ++i )
       {
         weight += asizes[i].uCount;
         sqSumm += asizes[i].uCount * asizes[i].uCount;
       }
-      weight /= length;     // Средний вес элемента на этом отрезке
 
-      // Расчет дисперсии и СКО (квадратичного отклонения весов элементов от их среднего)
+      if ( (weight /= length) <= 0.0 )    // Средний вес элемента на этом отрезке
+        return 0.0;
+
+    // Расчет дисперсии и СКО (квадратичного отклонения весов элементов от их среднего)
       const double mean_of_squares = sqSumm / length;
       const double variance = mean_of_squares - (weight * weight);
       const double weight_sigma = (variance > 0.0) ? std::sqrt(variance) : 0.0;
+      const double relative_sigma = weight_sigma / weight;
+      const double noise_threshold = 0.15;
 
-      // Формула оценки (Score):
-      // Длина выступает как положительный множитель.
-      // СКО весов выступает как штраф (чем стабильнее вес элементов, тем меньше штраф).
-      // Добавляем 1.0 к sigma, чтобы избежать деления на ноль при идеальном совпадении весов.
-      return length / (1.0 + weight_sigma);
+    // Считаем чистый штраф за превышение порога. 
+    // Возводим в квадрат, чтобы тотальный хаос (как 100+10+50) улетал в бан мгновенно.
+      const double excess_noise = (relative_sigma > noise_threshold) ? (relative_sigma - noise_threshold) : 0.0;
+      const double penalty_multiplier = 1.0 + (excess_noise * excess_noise * 5.0);
+
+    // Формула оценки (Score):
+    // length — плавное поощрение за размер интервала
+    // weight — жестко опускает ранг крупных элементов вниз
+    // penalty_multiplier — уничтожает ранг, если разброс вышел далеко за пределы 15%
+      return float( length / (weight * penalty_multiplier) );
     };
 
   // создать массив указателей на индексы со свойством "количество документов";
@@ -668,7 +725,7 @@ namespace layered {
   // количестве документов
     for ( size_t from = 0; from != asizes.size(); ++from )
       if ( asizes[from].pLayer != nullptr )
-        for ( size_t to = from + 1; to < asizes.size() && asizes[to].pLayer != nullptr; ++to )
+        for ( size_t to = from + 1; to < asizes.size() && asizes[to].pLayer != nullptr && to - from < 8; ++to )
         {
           float crange = Ranker( from, to );
 
@@ -703,16 +760,13 @@ namespace layered {
 
   ContentsIndex::EntityIteratorByIx::EntityIteratorByIx( ContentsIndex* parent, unsigned first )
   {
-   /*
-     !!!
     auto  itnext = mtc::api<IEntitiesList>{};
 
-    for ( auto& next: parent->layers )
-      if ( (itnext = next.pIndex->ListEntities( 0U )) != nullptr )
-        refers.push_back( { next.uLower, next.uUpper, itnext } );
+    for ( auto player = parent->layers.load(); player != nullptr; player = player->pChain.load() )
+      if ( (itnext = player->pIndex->ListEntities( 0U )) != nullptr )
+        refers.push_front( { player->uLower, player->uUpper, itnext } );
 
     refptr = refers.begin();
-    */
   }
 
   auto  ContentsIndex::EntityIteratorByIx::Curr() -> mtc::api<const IEntity>
@@ -723,7 +777,6 @@ namespace layered {
     {
       if ( (getdoc = refptr->pItems->Curr()) != nullptr )
         return Override::Entity( getdoc ).Index( getdoc->GetIndex() + refptr->uLower - 1 );
-
       refptr = refers.erase( refptr );
     }
     return nullptr;
@@ -749,15 +802,12 @@ namespace layered {
 
   ContentsIndex::EntityIteratorById::EntityIteratorById( ContentsIndex* parent, EntityId first )
   {
-    /*
-     !!!
     auto  itnext = mtc::api<IEntitiesList>();
     auto  getdoc = mtc::api<const IEntity>();
 
-    for ( auto& next: parent->layers )
-      if ( (itnext = next.pIndex->ListEntities( first )) != nullptr && (getdoc = itnext->Curr()) != nullptr )
-        refers.push_back( { next.uLower, next.uUpper, itnext, getdoc, getdoc->GetId() } );
-    */
+    for ( auto player = parent->layers.load(); player != nullptr; player = player->pChain.load() )
+      if ( (itnext = player->pIndex->ListEntities( first )) != nullptr && (getdoc = itnext->Curr()) != nullptr )
+        refers.push_front( { player->uLower, player->uUpper, itnext, getdoc, getdoc->GetId() } );
   }
 
   auto  ContentsIndex::EntityIteratorById::Curr() -> mtc::api<const IEntity>
@@ -765,7 +815,7 @@ namespace layered {
     auto  pfirst = refers.begin();
     auto  minone = pfirst;
 
-  // select smallest document
+  // select smallest id
     if ( minone != refers.end() )
     {
       while ( ++pfirst != refers.end() )
@@ -782,9 +832,9 @@ namespace layered {
     auto  pfirst = refers.begin();
     auto  minone = pfirst;
 
+  // select smallest id
     if ( pfirst != refers.end() )
     {
-    // search minimal one
       while ( ++pfirst != refers.end() )
         if ( pfirst->ent_id < minone->ent_id )
           minone = pfirst;
