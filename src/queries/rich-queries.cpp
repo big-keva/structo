@@ -227,9 +227,12 @@ namespace queries {
   protected:
     double    DistRange( double distance ) const
     {
+    /*
       return distance >= 0 ?
         0.01 + 0.99 * cos(atan(fabs(distance / 5.0))) :
         0.01 + 0.95 * cos(atan(fabs(distance / 5.0)));
+    */
+      return 0.01 + (std::signbit(distance) ? 0.95 : 0.99) * (5.0 / std::sqrt( 25.0 + distance * distance ));
     }
 
     implement_lifetime_control
@@ -955,9 +958,11 @@ namespace queries {
             auto  tmRank = rentry.pbeg->weight;
 
             if ( rentry.pbeg->limits.uMin < uLower )
-              uLower = (pLower = &rentry)->pbeg->limits.uMin;
-            if ( rentry.pbeg->limits.uMax > uUpper )
-              uUpper = rentry.pbeg->limits.uMax;
+              pLower = &rentry;
+
+            uLower = std::min( uLower, rentry.pbeg->limits.uMin );
+            uUpper = std::max( uUpper, rentry.pbeg->limits.uMax );
+
             scalar += tmRank * fnDist;
             en_len += tmRank * tmRank;
           }
@@ -1004,7 +1009,7 @@ namespace queries {
           en_len += tmRank * tmRank;
         }
 
-        auto  weight = scalar / pow(querySet.size() * en_len, 0.25);
+        auto  weight = scalar / std::sqrt( std::sqrt( querySet.size() * en_len ) );
         bool  useEnt = weight >= 1e-3;
 
         if ( useEnt && outEnt != entryBuf.data() && outEnt[-1].limits.uMax >= uLower )
