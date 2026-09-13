@@ -1,7 +1,5 @@
 # include "../../indexer/static-contents.hpp"
-
-#include <exceptions.hpp>
-
+# include "../../exceptions.hpp"
 # include "override-entities.hpp"
 # include "static-entities.hpp"
 # include "dynamic-bitmap.hpp"
@@ -282,9 +280,7 @@ namespace static_ {
 
   void  ContentsIndex::StashEntity( EntityId id )
   {
-    auto  getdoc = entities.GetEntity( id );
-
-    if ( getdoc != nullptr && !shadowed.Get( getdoc->index ) )
+    if ( auto getdoc = entities.GetEntity( id ); getdoc != nullptr )
       shadowed.Set( getdoc->index );
   }
 
