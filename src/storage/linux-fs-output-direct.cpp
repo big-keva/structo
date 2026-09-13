@@ -259,7 +259,9 @@ namespace posixFS {
   */
   class LinuxDirectOutput final: public mtc::IByteStream
   {
-    static constexpr size_t MemAlignDirectIO = 4096;
+    static constexpr size_t   MemAlignDirectIO = 4096;
+    static constexpr int64_t  AllocChunkSize = 32 * 1024 * 1024;  // 32MB file size allocation
+    static constexpr int64_t  SyncThreshold  = 16 * 1024 * 1024;  // 16MB flush
 
     std::atomic_long  refCount = 0;
 
@@ -280,6 +282,8 @@ namespace posixFS {
     char*       bufptr;
     const char* bufend;
     int64_t     cbFile = 0;
+    int64_t     cbSize = 0;
+    int64_t     cbSync = 0;
     int         fileno;
   };
 
@@ -294,6 +298,9 @@ namespace posixFS {
       throw std::bad_alloc();
 
     bufend = (bufptr = static_cast<char*>( buffer )) + buflen;
+
+    if ( fallocate( fileno, FALLOC_FL_KEEP_SIZE, 0, AllocChunkSize ) == 0 )
+      cbSize = AllocChunkSize;
   }
 
   LinuxDirectOutput::~LinuxDirectOutput()
@@ -363,29 +370,46 @@ namespace posixFS {
       // check if flush the buffer
       if ( bufptr == bufend )
       {
-        if ( write( fileno, buffer, bufend - static_cast<const char*>( buffer ) ) != bufend - static_cast<const char*>( buffer ) )
+        auto  nWrite = bufend - static_cast<const char*>( buffer );
+
+        if ( cbFile + nWrite > cbSize )
+        {
+          if ( fallocate( fileno, FALLOC_FL_KEEP_SIZE, cbSize, AllocChunkSize ) == 0 )
+            cbSize += AllocChunkSize;
+        }
+
+        if ( write( fileno, buffer, nWrite ) != nWrite )
         {
           int   nerror = errno;
 
           throw mtc::FormatError<mtc::file_error>( "Error writing file, error %d ('%s')",
             nerror, strerror( nerror ) );
         }
+
         bufptr = static_cast<char*>( buffer );
+
+        if ( (cbSync += nWrite) >= SyncThreshold )
+        {
+          fdatasync( fileno );
+          cbSync = 0;
+        }
       }
 
       // copy next portion
-      while ( srcptr != srcend && bufptr != bufend )
-        *bufptr++ = *srcptr++;
-    }
+      auto  cbcopy = std::min( srcend - srcptr, bufend - bufptr );
 
-    cbFile += len;
+      memcpy( bufptr, srcptr, cbcopy );
+        cbFile += cbcopy;
+        srcptr += cbcopy;
+        bufptr += cbcopy;
+    }
 
     return srcptr - static_cast<const char*>( buf );
   }
 
   auto  CreateOutputStream( const char* filepath ) -> mtc::api<mtc::IByteStream>
   {
-    return new LinuxDirectOutput( filepath, 0x8000 );
+    return new LinuxDirectOutput( filepath, 2 * 0x400 * 0x400 );
   }
 
 # else
