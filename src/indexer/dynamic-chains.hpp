@@ -179,9 +179,10 @@ namespace dynamic {
     mtc::radix::tree<RadixLink,
       AllocatorCast<Allocator, RadixLink>>    radixTree;    // parallel radix tree
     mutable std::shared_mutex                 radixLock;    // locker to access
+    mutable std::mutex                        radixWait;
 
     RingBuffer<ChainHook*, ring_buffer_size>  keysQueue;    // queue for keys indexing
-    std::condition_variable_any               keySyncro;    // syncro for shadow indexing keys
+    std::condition_variable                   keySyncro;    // syncro for shadow indexing keys
     std::thread                               keyThread;    // shadow keys indexer
     std::atomic_bool                          runThread = false;
 
@@ -497,7 +498,7 @@ namespace dynamic {
   template <class Allocator>
   void  BlockChains<Allocator>::KeysIndexer()
   {
-    auto        locker = mtc::make_unique_lock( radixLock );
+    auto        locker = mtc::make_unique_lock( radixWait );
     ChainHook*  addkey;
 
     pthread_setname_np( pthread_self(), "KeysIndexer" );
@@ -506,8 +507,13 @@ namespace dynamic {
     {
       keySyncro.wait_for( locker,
         std::chrono::milliseconds( 100 ) );
-      while ( keysQueue.Get( addkey ) )
-        radixTree.Insert( { addkey->data(), addkey->cchkey }, { addkey, 0, 0 } );
+      if ( keysQueue.Get( addkey ) )
+      {
+        auto  exlock = mtc::make_unique_lock( radixLock );
+
+        do radixTree.Insert( { addkey->data(), addkey->cchkey }, { addkey, 0, 0 } );
+          while ( keysQueue.Get( addkey ) );
+      }
     }
   }
 
