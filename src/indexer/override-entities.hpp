@@ -28,7 +28,7 @@ namespace indexer {
   {
     mtc::api<IEntities>   entities;
     mtc::api<const Iface> lifetime;
-    const Bitmap<>*       suppress = nullptr;
+    const Bitmap<>*       stashSet = nullptr;
     uint32_t              entShift = 0;
 
   public:

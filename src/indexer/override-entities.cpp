@@ -99,7 +99,7 @@ namespace indexer {
   Override::Entities::Entities( mtc::api<IEntities> ients, const Bitmap<>* stash, const Iface* owner ):
     entities( ients ),
     lifetime( owner ),
-    suppress( stash )
+    stashSet( stash )
   {
   }
 
@@ -113,7 +113,7 @@ namespace indexer {
   {
     auto  getRefer = entities->Find( tofind - entShift );
 
-    while ( getRefer.uEntity != uint32_t(-1) && suppress != nullptr && suppress->Get( getRefer.uEntity ) )
+    while ( getRefer.uEntity != uint32_t(-1) && stashSet != nullptr && stashSet->Get( getRefer.uEntity ) )
       getRefer = entities->Find( getRefer.uEntity + 1 );
 
     if ( getRefer.uEntity != uint32_t(-1) )
@@ -142,7 +142,7 @@ namespace indexer {
 
     if ( subent != nullptr )
     {
-      auto  newent = mtc::api( new Entities( subent, suppress, lifetime ) );
+      auto  newent = mtc::api( new Entities( subent, stashSet, lifetime ) );
         newent->entShift = entShift;
       return newent.ptr();
     }
