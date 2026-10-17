@@ -39,7 +39,7 @@ namespace context {
     auto put_mantis( int xpower, int mantis ) -> negative_flush&
     {
       if ( xpower >= 0 ) this->store( 0x3 - ((xpower >> 4) & 0x3), 0xf - (xpower & 0x0f) );
-        else this->store( 0x4 | (-xpower >> 4) & 0x03, (-xpower) & 0x0f );
+        else this->store( 0x4 | ((-xpower >> 4) & 0x03), (-xpower) & 0x0f );
       return put_nibble( mantis );
     }
     auto put_nibble( unsigned u ) -> negative_flush&
