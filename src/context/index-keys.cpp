@@ -254,8 +254,9 @@ namespace context {
 
     if ( (keyptr = key.keyptr) != nullptr )
     {
-      if ( keyptr == key.keybuf ) ++(-1 + (OnHeapKey*)keyptr)->rcount;
-        else keyptr = (char*)memcpy( keybuf, key.keybuf, sizeof(keybuf) );
+      if ( keyptr == key.keybuf )
+        keyptr = (char*)memcpy( keybuf, key.keybuf, sizeof(keybuf) );
+      else ++(-1 + (OnHeapKey*)keyptr)->rcount;
     }
     return *this;
   }
@@ -290,14 +291,14 @@ namespace context {
     keyptr = nullptr;
   }
 
-  bool  Key::has_int() const
+  bool  Key::has_value() const
   {
     uint32_t  idl;
 
     if ( keyptr != nullptr )
     {
       return loadfrom( ::SkipToEnd( (const char*)keyptr, (int*)nullptr ), idl ) != nullptr ?
-        (idl & (is_string | has_class)) == 0 : false;
+        (idl & (is_string | class_bit)) == 0 : false;
     }
     return false;
   }
@@ -314,19 +315,19 @@ namespace context {
     return false;
   }
 
-  bool  Key::has_cls() const
+  bool  Key::has_class() const
   {
     uint32_t  idl;
 
     if ( keyptr != nullptr )
     {
       return loadfrom( ::SkipToEnd( (const char*)keyptr, (int*)nullptr ), idl ) != nullptr ?
-        (idl & has_class) != 0 : false;
+        (idl & class_bit) != 0 : false;
     }
     return false;
   }
 
-  auto  Key::get_idl() const -> unsigned
+  auto  Key::get_group() const -> unsigned
   {
     uint32_t  idl;
 
@@ -337,7 +338,7 @@ namespace context {
     return unsigned(-1);
   }
 
-  auto  Key::get_int() const -> uint64_t
+  auto  Key::get_value() const -> uint64_t
   {
     uint32_t    idl;
     uint32_t    lex;
@@ -345,13 +346,13 @@ namespace context {
 
     if ( keyptr != nullptr )
       if ( (src = loadfrom( ::SkipToEnd( (const char*)keyptr, (int*)nullptr ), idl )) != nullptr )
-        if ( (idl & (is_string | has_class)) == 0 && loadfrom( src, lex ) != nullptr )
+        if ( (idl & (is_string | class_bit)) == 0 && loadfrom( src, lex ) != nullptr )
           return lex;
 
     return 0;
   }
 
-  auto  Key::get_cls() const -> uint32_t
+  auto  Key::get_class() const -> uint32_t
   {
     uint32_t    idl;
     uint32_t    cls;
@@ -363,7 +364,7 @@ namespace context {
     if ( (src = loadfrom( ::SkipToEnd( (const char*)keyptr, (int*)nullptr ), idl )) == nullptr )
       return 0;
 
-    if ( (idl & has_class) == 0 )
+    if ( (idl & class_bit) == 0 )
       return 0;
 
     if ( (idl & is_string) != 0 )

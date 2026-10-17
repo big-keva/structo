@@ -13,7 +13,7 @@ namespace context {
     enum: unsigned
     {
       is_string = 1,
-      has_class = 2
+      class_bit = 2
     };
 
     struct OnHeapKey
@@ -77,16 +77,16 @@ namespace context {
     Key();
     Key( Key&& );
     Key( const Key& );
-    Key( unsigned, double );
-    Key( unsigned, uint32_t );
-    Key( unsigned, uint64_t );
+    Key( unsigned group, double );
+    Key( unsigned group, uint32_t );
+    Key( unsigned group, uint64_t );
   template <class Allocator = std::allocator<char>>
     Key( unsigned, uint32_t, const widechar*, size_t, Allocator = Allocator() );
   template <class Allocator = std::allocator<char>>
     Key( unsigned, const widechar*, size_t, Allocator = Allocator() );
   template <class OtherAllocator, class Allocator = std::allocator<char>>
-    Key( unsigned idl, uint32_t cls, const wide_string<OtherAllocator>& str, Allocator mem = Allocator() ):
-      Key( idl, cls, str.data(), str.size(), mem ) {}
+    Key( unsigned group, uint32_t cls, const wide_string<OtherAllocator>& str, Allocator mem = Allocator() ):
+      Key( group, cls, str.data(), str.size(), mem ) {}
   template <class OtherAllocator, class Allocator = std::allocator<char>>
     Key( unsigned idl, const wide_string<OtherAllocator>& str, Allocator mem = Allocator() ):
       Key( idl, str.data(), str.size(), mem ) {}
@@ -128,13 +128,13 @@ namespace context {
         ::FetchFrom( (const char*)keyptr, cchkey ), cchkey : 0;
     }
 
-    bool  has_int() const;
+    bool  has_value() const;
+    bool  has_class() const;
     bool  has_str() const;
-    bool  has_cls() const;
 
-    auto  get_idl() const -> unsigned;
-    auto  get_int() const -> uint64_t;
-    auto  get_cls() const -> uint32_t;
+    auto  get_group() const -> unsigned;
+    auto  get_value() const -> uint64_t;
+    auto  get_class() const -> uint32_t;
     auto  get_str( widechar*, size_t ) const -> const widechar*;
     auto  get_len() const -> size_t;
 
@@ -158,7 +158,7 @@ namespace context {
   template <class Allocator>
   Key::Key( unsigned idl, uint32_t cls, const widechar* str, size_t len, Allocator mem )
   {
-    auto    keylen = valuelen( (idl << 2) | is_string | has_class ) + valuelen( cls ) + valuelen( 0 );
+    auto    keylen = valuelen( (idl << 2) | is_string | class_bit ) + valuelen( cls ) + valuelen( 0 );
     size_t  nalloc;
     char*   outptr = keyptr = keybuf;
 
@@ -174,7 +174,7 @@ namespace context {
     if ( (nalloc = ::GetBufLen( keylen ) + keylen) > sizeof(keybuf) )
       outptr = keyptr = (char*)(1 + AllocKey( nalloc, mem ));
 
-    for ( outptr = writeint( ::Serialize( outptr, keylen ), (idl << 2)  | is_string | has_class ); len-- != 0; ++str )
+    for ( outptr = writeint( ::Serialize( outptr, keylen ), (idl << 2)  | is_string | class_bit ); len-- != 0; ++str )
       outptr = writeint( outptr, uint16_t(*str) );
 
     writeint( writeint( outptr, uint16_t(0) ), cls );
