@@ -46,6 +46,7 @@ namespace context {
 
     auto  Lemmatize( const mtc::widestr& ) const -> std::vector<Lexeme>;
     auto  Lemmatize( const mtc::widestr&, const as_wildcard_t& ) const -> std::vector<Lexeme>;
+    auto  Wildcards( wide_string_view ) const -> std::vector<mtc::widestr>;
     auto  MakeImage( const ITextView&, const FieldHandler* = nullptr ) const -> Image;
     auto  WordBreak( const ITextView&, const FieldHandler* = nullptr ) const -> Image;
 
@@ -137,16 +138,20 @@ namespace context {
     auto        table = std::vector<StrRef>( hsize );
     const auto  tdata = table.data();
     const auto  tmask = hsize - 1;
+# if 0
     const auto  equal = [&]( const StrRef& l, const TextToken& rw )
       {
         auto& lw = image.tokens[l.uindex];
         int   lt = lw.IsRational() ? 1 : 0;
         int   rt = rw.IsRational() ? 1 : 0;
-        int   rc = lt - rt;
 
-        return rc == 0 ? lt == 1 ? lw.dvalue == rw.dvalue : lw.GetWideStr() == rw.GetWideStr() : false;
+        if ( lt != rt )
+          return false;
+
+        return lt == 1 ? lw.dvalue <= rw.dvalue && lw.dvalue >= rw.dvalue :
+          lw.GetWideStr() == rw.GetWideStr();
       };
-
+# endif
     image.lemmas.reserve( image.tokens.size() );
     image.lexbuf.reserve( image.tokens.size() * 2 );
 
@@ -181,12 +186,12 @@ namespace context {
           lexlen = unsigned(image.lexbuf.size() - curpos);
         }
 
-        image.lemmas.emplace_back( (const Lexeme*)curpos, lexlen );
+        image.lemmas.emplace_back( (const Lexeme*)uintptr_t(curpos), lexlen );
 
         *pentry = { dwhash, curpos, lexlen };
       }
         else
-      image.lemmas.emplace_back( (const Lexeme*)pentry->uindex, pentry->length );
+      image.lemmas.emplace_back( (const Lexeme*)uintptr_t(pentry->uindex), pentry->length );
     }
 
   // transform indexes to pointers
