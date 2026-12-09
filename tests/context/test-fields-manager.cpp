@@ -23,7 +23,7 @@ TestItEasy::RegisterFunc  test_fields_manager( []()
           REQUIRE( options->id == 0 );
           REQUIRE( options->name == "aaa" );
           REQUIRE( fabs(options->weight - 1.0) < 1e-7 );
-          REQUIRE( options->options == 0 );
+          REQUIRE( options->options == FieldOptions::ofIndexingRich );
           REQUIRE( options->indents.lower.min == 2 );
           REQUIRE( options->indents.lower.max == 8 );
           REQUIRE( options->indents.upper.min == 2 );
@@ -152,7 +152,7 @@ TestItEasy::RegisterFunc  test_fields_manager( []()
                 { "options", "my-code: true" } } } ), std::invalid_argument );
             REQUIRE_NOTHROW( fm = LoadFields( mtc::array_zmap{
               { { "name", "body" },
-                { "options", "word-break: true; index: true; quote: true" } } } ) );
+                { "options", "word-break: true; index: rich; quote: true" } } } ) );
           }
           SECTION( "'options' affect flags" )
           {

@@ -1,6 +1,5 @@
 # include "../../context/x-contents.hpp"
 # include "../../context/processor.hpp"
-# include "../../context/fields-man.hpp"
 # include <mtc/test-it-easy.hpp>
 
 using namespace structo;
@@ -72,7 +71,7 @@ TestItEasy::RegisterFunc  test_contents_processor( []()
                     REQUIRE( ncount == 2 );
                   }
                     else
-                  if ( curkey.size() == 3 && memcmp( curkey.data(), "dsr", 3 ) == 0 )
+                  if ( curkey.size() == 3 && memcmp( curkey.data(), "fmt", 3 ) == 0 )
                   {
                     REQUIRE( ncount == 15 );
                   }
@@ -97,19 +96,27 @@ TestItEasy::RegisterFunc  test_contents_processor( []()
 
               if ( next.bid == 20 && REQUIRE( next.val.size() != 0 ) )
               {
-                int   getpos;
-                auto  source = ::FetchFrom( next.val.data(), getpos );
+                unsigned  uflags;
+                unsigned  getpos[2];
+                auto      source = ::FetchFrom( next.val.data(), uflags );
 
                 if ( Key( next.key ) == StrKey( "радугу" ) )
                 {
-                  REQUIRE( getpos == 2 );
+                  if ( REQUIRE( uflags == 0 )
+                    && REQUIRE( ::FetchFrom( source, getpos[0] ) != nullptr ) )
+                  {
+                    REQUIRE( getpos[0] == 2 );
+                  }
                 }
                   else
                 if ( Key( next.key ) == StrKey( "фонарь" ) )
                 {
-                  REQUIRE( getpos == 11 );
-                    ::FetchFrom( source, getpos );
-                  REQUIRE( getpos == 2 );
+                  if ( REQUIRE( uflags == 0 )
+                    && REQUIRE( ::FetchFrom( ::FetchFrom( source, getpos[0] ), getpos[1] ) != nullptr ) )
+                  {
+                    REQUIRE( getpos[0] == 11 );
+                    REQUIRE( getpos[1] == 2 );
+                  }
                 }
               }
             }
