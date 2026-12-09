@@ -152,8 +152,10 @@ namespace context {
           lw.GetWideStr() == rw.GetWideStr();
       };
 # endif
-    image.lemmas.reserve( image.tokens.size() );
-    image.lexbuf.reserve( image.tokens.size() * 2 );
+    image.lemmas.clear();
+      image.lemmas.reserve( image.tokens.size() );
+    image.lexbuf.clear();
+      image.lexbuf.reserve( image.tokens.size() * 2 );
 
   // create words index
     for ( size_t i = 0; i < image.tokens.size(); i++ )
