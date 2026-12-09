@@ -16,17 +16,22 @@ namespace structo {
     {
       ofNoBreakWords = 0x00000001,
       ofKeywordsOnly = 0x00000002,
-      ofDisableIndex = 0x00010000,
-      ofDisableQuote = 0x00020000,
-      ofEnforceQuote = 0x00040000
+      ofIndexingMode = 0x00030000,
+      ofDisableQuote = 0x00040000,
+      ofEnforceQuote = 0x00080000,
+
+      ofIndexingRich = 0x00030000,
+      ofIndexingBM25 = 0x00020000,
+      ofIndexingMini = 0x00010000,
+      ofIndexingNone = 0x00000000
     };
 
     enum: unsigned
     {
       defined_NoBreakWords = 0x00000001,
       defined_KeywordsOnly = 0x00000002,
-      defined_DisableIndex = 0x00000004,
 
+      defined_IndexingMode = 0x00000004,
       defined_QuoteOptions = 0x00000006,
 
       defined_weight       = 0x00010000,
