@@ -37,6 +37,11 @@ namespace context {
     return lexbuf;
   }
 
+  auto  Processor::Wildcards( wide_string_view str ) const -> std::vector<mtc::widestr>
+  {
+    return { mtc::widestr( str ) + u'*' };
+  }
+
   auto  Processor::AddModule( unsigned langId, const mtc::api<ILemmatizer>& module ) -> Processor&
   {
     languages.push_back( { langId, module } );
