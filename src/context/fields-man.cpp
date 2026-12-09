@@ -47,12 +47,20 @@ namespace context {
 
   struct FieldManager::impl
   {
-    using str_map_t = std::unordered_map<std::string, std::shared_ptr<OptionsValue>>;
-    using int_map_t = std::unordered_map<unsigned,    std::shared_ptr<OptionsValue>>;
+    using SharedOptions = std::shared_ptr<OptionsValue>;
+
+    using str_map_t = std::unordered_map<std::string, SharedOptions>;
+    using int_map_t = std::unordered_map<unsigned,    SharedOptions>;
 
     std::shared_mutex fmutex;
     str_map_t         strmap;
     int_map_t         intmap;
+    OptionsValue      defOpt{ 0, "__default__" };
+
+    impl()
+    {
+      defOpt.options = OptionsValue::ofIndexingRich;
+    }
   };
 
   FieldManager::FieldManager(): data( std::make_shared<impl>() )
@@ -79,6 +87,14 @@ namespace context {
       pfound =
         data->strmap.insert( { fdName,
         data->intmap.insert( { nextId, pfield } ).first->second } ).first;
+
+      pfound->second->weight  = data->defOpt.weight ;
+      pfound->second->options = data->defOpt.options;
+      pfound->second->defined = data->defOpt.defined;
+      pfound->second->indents = data->defOpt.indents;
+
+      if ( fdName == "__default__" )
+        pfound->second = std::shared_ptr<OptionsValue>( &data->defOpt, []( OptionsValue* ){} );
     }
 
     return pfound->second.get();
@@ -237,8 +253,8 @@ namespace context {
         throw std::invalid_argument( "invalid field option, ';' or end of string expected" );
 
     // check key and value
-      auto  keystr = std::string( keytop, keyend );
-      auto  valstr = std::string( valtop, valend );
+      auto  keystr = std::string( keytop, keyend - keytop );
+      auto  valstr = std::string( valtop, valend - valtop );
 
       if ( keystr == "word-break" )
       {
@@ -253,11 +269,16 @@ namespace context {
         else
       if ( keystr == "index" )
       {
-        opts.defined |= FieldOptions::defined_DisableIndex;
+        opts.defined |= FieldOptions::defined_IndexingMode;
+        opts.options &= ~FieldOptions::ofIndexingMode;
 
-        if ( IsString( valstr, { "true", "on", "yes" } ) )  opts.options &= FieldOptions::ofDisableIndex;
+        if ( IsString( valstr, { "rich", "on", "yes" } ) )    opts.options |= FieldOptions::ofIndexingRich;
           else
-        if ( IsString( valstr, { "false", "off", "no" } ) ) opts.options |= FieldOptions::ofDisableIndex;
+        if ( IsString( valstr, { "bm25" } ) )                 opts.options |= FieldOptions::ofIndexingBM25;
+          else
+        if ( IsString( valstr, { "mini" } ) )                 opts.options |= FieldOptions::ofIndexingMini;
+          else
+        if ( IsString( valstr, { "none", "false", "no" } ) )  opts.options |= 0;
           else
         throw std::invalid_argument( mtc::strprintf( "invalid field 'index' option '%s'", valstr.c_str() ) );
       }
@@ -409,10 +430,10 @@ namespace context {
             (pfound->second->options &= ~QuoteOptions)
               |= (next.second->options & QuoteOptions);
           }
-          if ( next.second->defined & FieldOptions::defined_DisableIndex )
+          if ( next.second->defined & FieldOptions::defined_IndexingMode )
           {
-            (pfound->second->options &= ~FieldOptions::ofDisableIndex)
-              |= (next.second->options & FieldOptions::ofDisableIndex);
+            (pfound->second->options &= ~FieldOptions::ofIndexingMode)
+              |= (next.second->options & FieldOptions::ofIndexingMode);
           }
           if ( next.second->defined & FieldOptions::defined_indents )
             pfound->second->indents = next.second->indents;
