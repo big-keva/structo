@@ -25,8 +25,9 @@ namespace formats {
       auto  Set( const char*, unsigned, const char* = nullptr ) -> TLevel&;
     };
 
-    TLevel  levels[0x40];
-    int     nlevel = -1;
+    TLevel    levels[0x40];
+    int       nlevel = -1;
+    unsigned  nwords;
 
   public:
     class iterator;
@@ -39,6 +40,8 @@ namespace formats {
     * returns format id for pos specified, assumes incremental position order
     */
     auto  Get( unsigned ) -> unsigned;
+    auto  GetDocSize() const -> unsigned {  return nwords;  }
+
    /*
     * Iterator
     */
@@ -99,7 +102,14 @@ namespace formats {
   }
 
   auto  Unpack( const mtc::span<const char>& ) -> std::vector<RankerTag>;
-  auto  Unpack( const mtc::span<const char>& pack ) -> std::vector<RankerTag>;
+
+  template <class Allocator>
+  auto  Unpack( std::vector<RankerTag, Allocator>& vout, const mtc::span<const char>& pack ) -> std::vector<RankerTag, Allocator>&
+  {
+    return Unpack( [&]( const RankerTag& tag ){  vout.push_back( tag );  }, pack ),
+      vout;
+  }
+
   auto  Unpack( std::function<void( const RankerTag& )> fAdd, const char* pbeg, const char* pend ) -> const char*;
 
   inline
@@ -134,8 +144,11 @@ namespace formats {
 
   inline FormatBox::FormatBox( const mtc::span<const char>& fmt )
   {
-    if ( fmt.begin() != fmt.end() )
-      levels[nlevel = 0].Set( fmt.begin(), 0, fmt.end() );
+    auto  beg = fmt.begin();
+    auto  end = fmt.end();
+
+    if ( beg != end )
+      levels[nlevel = 0].Set( ::FetchFrom( beg, nwords ), 0, fmt.end() );
   }
 
   inline

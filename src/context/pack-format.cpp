@@ -143,12 +143,8 @@ namespace formats {
   auto  Unpack( const mtc::span<const char>& pack ) -> std::vector<RankerTag>
   {
     auto  vout = std::vector<RankerTag>();
-    auto  sptr = pack.data();
 
-    Unpack( [&]( const RankerTag& tag ){  vout.push_back( tag );  },
-      sptr, pack.end(), 0 );
-
-    return vout;
+    return std::move( Unpack( vout, pack ) );
   }
 
   auto  Unpack( std::function<void( const RankerTag& )> fAdd, const char* pbeg, const char* pend ) -> const char*
