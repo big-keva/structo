@@ -40,6 +40,7 @@ namespace context {
   auto  GetRichContents(
     const mtc::span<const mtc::span<const Lexeme>>&,
     const mtc::span<const DeliriX::MarkupTag>&, FieldHandler& ) -> Contents;
+  auto  GetContentsView( Contents ) -> mtc::api<IContentsIndex>;
 
   template <class Allocator>
   auto  MiniContents( const BaseImage<Allocator>& image ) -> Contents
