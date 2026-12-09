@@ -3,15 +3,16 @@
 # include "DeliriX/text-API.hpp"
 # include "../fields.hpp"
 # include "../queries.hpp"
+# include "../context/text-image.hpp"
+# include "../context/ranker-tag.hpp"
 # include <functional>
 
 namespace structo {
 namespace enquote {
 
   using QuotesFunc = std::function<void( DeliriX::IText*,
-    const mtc::span<const char>&,
-    const mtc::span<const char>&,
-    const queries::Abstract&)>;
+    mtc::span<const context::TextToken>,
+    mtc::span<const context::RankerTag>, const queries::Abstract& )>;
 
   class QuoteMachine
   {

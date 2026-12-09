@@ -27,9 +27,8 @@ namespace enquote {
     using MarkupTag = DeliriX::MarkupTag;
 
     using Abstract = queries::Abstract;
-    using EntrySet = Abstract::EntrySet;
-    using EntryPos = Abstract::EntryPos;
-    using Entries  = Abstract::Entries;
+    using EntrySet = Abstract::HitRange;
+    using EntryPos = Abstract::HitPoint;
 
     struct Span
     {
@@ -45,14 +44,14 @@ namespace enquote {
     std::shared_ptr<common_settings>  common;
     mtc::span<const TextToken>        xwords;
     mtc::span<const MarkupTag>        markup;
-    Abstract::Entries                 quotes;
+    Abstract                          quotes;
 
   public:
     quoter_function(
       const std::shared_ptr<common_settings>& coset,
       const mtc::span<const TextToken>&       words,
       const mtc::span<const MarkupTag>&       mkups,
-      const Abstract::Entries&                quote );
+      const Abstract&                         quote );
 
     void  GetQuotes( IText* ) const;
     void  GetSource( IText* ) const;
@@ -114,7 +113,7 @@ namespace enquote {
     const std::shared_ptr<common_settings>& coset,
     const mtc::span<const TextToken>&       words,
     const mtc::span<const MarkupTag>&       mkups,
-    const Abstract::Entries&                quote ):
+    const Abstract&                         quote ):
       common( coset ),
       xwords( words ),
       markup( mkups ),
@@ -207,6 +206,10 @@ namespace enquote {
     const MarkupTag*    format,
     const EntrySet*     quoptr ) const -> std::pair<const MarkupTag*, const EntrySet*>
   {
+  // skip non-positional quotation elements
+    while ( quoptr != quotes.end() && quoptr->limits.uMin == unsigned(-1) )
+      ++quoptr;
+
   // пока форматы укладываются в пределы цитирования, строить цитаты
     while ( lBound < hBound )
     {
@@ -224,15 +227,15 @@ namespace enquote {
           ++quoptr;
       }
         else
-      while ( quoptr != quotes.end() && quoptr->limits.uMin < uBound )
+      while ( quoptr != quotes.end() && quoptr->limits.uMin <= uBound )
       {
-        addQuotes( output, { lBound, uBound - 1  },
+        addQuotes( output, { lBound, uBound },
           fdinfo, *quoptr );
-        if ( quoptr->limits.uMax < uBound ) ++quoptr;
+        if ( quoptr->limits.uMax <= uBound ) ++quoptr;
           else break;
       }
 
-      lBound = uBound;
+      lBound = uBound + 1;
 
     // если есть формат в пределах bounds, вызвать для него рекурсивно
       if ( format != markup.end() && format->uLower < hBound )
@@ -288,6 +291,9 @@ namespace enquote {
 
       if ( fmtbeg == fmtend || fmtbeg->uLower > limbeg->uLower )
       {
+        while ( quobeg != quotes.end() && quobeg->limits.uMin == unsigned(-1) )
+          ++quobeg;
+
         getQuotes( output, *limbeg++, quobeg );
       }
         else
@@ -363,7 +369,7 @@ namespace enquote {
     if ( (pfinfo = common->fields.Get( tag )) != nullptr )
       return pfinfo;
 
-    if ( (pfinfo = common->fields.Get( "default_field" )) != nullptr )
+    if ( (pfinfo = common->fields.Get( "__default__" )) != nullptr )
       return pfinfo;
 
     return &common->default_options;
@@ -465,25 +471,21 @@ namespace enquote {
   auto  QuoteMachine::Structured() -> QuotesFunc
   {
     return [opts = settings](
-      IText*                        output,
-      const mtc::span<const char>&  imgsrc,
-      const mtc::span<const char>&  fmtsrc,
-      const queries::Abstract&      quotes )
+      IText*                                        output,
+      mtc::span<const structo::context::TextToken>  ximage,
+      mtc::span<const structo::context::RankerTag>  tagset, const queries::Abstract&  quotes )
     {
-      auto  ximage = context::Image();
-      auto  tagset = context::formats::Unpack( fmtsrc );
-
-      context::imaging::Unpack( ximage, imgsrc );
+      std::vector<DeliriX::MarkupTag> markup;
 
       for ( auto& tag: tagset )
       {
         auto  pf = opts->fields.Get( tag.format );
 
         if ( pf != nullptr )
-          ximage.GetMarkup().push_back( { pf->name.data(), tag.uLower, tag.uUpper } );
+          markup.push_back( { pf->name.data(), tag.uLower, tag.uUpper } );
       }
 
-      return quoter_function( opts, ximage.GetTokens(), ximage.GetMarkup(), GetQuotation( quotes ) )
+      return quoter_function( opts, ximage, markup, quotes )
         .GetQuotes( output );
     };
   }
@@ -491,25 +493,22 @@ namespace enquote {
   auto  QuoteMachine::TextSource() -> QuotesFunc
   {
     return [opts = settings](
-      IText*                        output,
-      const mtc::span<const char>&  imgsrc,
-      const mtc::span<const char>&  fmtsrc,
-      const queries::Abstract&      quotes )
+      IText*                                        output,
+      mtc::span<const structo::context::TextToken>  ximage,
+      mtc::span<const structo::context::RankerTag>  tagset,
+      const queries::Abstract&                      quotes )
     {
-      auto  ximage = context::Image();
-      auto  tagset = context::formats::Unpack( fmtsrc );
-
-      context::imaging::Unpack( ximage, imgsrc );
+      std::vector<DeliriX::MarkupTag> markup;
 
       for ( auto& tag: tagset )
       {
         auto  pf = opts->fields.Get( tag.format );
 
         if ( pf != nullptr )
-          ximage.GetMarkup().push_back( { pf->name.data(), tag.uLower, tag.uUpper } );
+          markup.push_back( { pf->name.data(), tag.uLower, tag.uUpper } );
       }
 
-      return quoter_function( opts, ximage.GetTokens(), ximage.GetMarkup(), GetQuotation( quotes ) )
+      return quoter_function( opts, ximage, markup, quotes )
         .GetSource( output );
     };
   }
