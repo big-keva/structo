@@ -1,5 +1,5 @@
-# if !defined( __structo_src_context_base_queries_hpp__ )
-# define __structo_src_context_base_queries_hpp__
+# if !defined( STRUCTO_SRC_QUERIES_BASE_HPP_ )
+# define STRUCTO_SRC_QUERIES_BASE_HPP_
 # include "../../queries.hpp"
 # include "../../contents.hpp"
 # include <vector>
@@ -63,4 +63,4 @@ namespace queries {
 
 }}
 
-# endif   // !__structo_src_context_base_queries_hpp__
+# endif   // !STRUCTO_SRC_QUERIES_BASE_HPP_

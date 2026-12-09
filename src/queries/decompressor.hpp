@@ -33,10 +33,20 @@ namespace queries {
     };
   };
 
+  struct  BmStat
+  {
+    uint16_t  format;
+    uint16_t  occurs;
+  };
+
   struct PosFid
   {
-    unsigned  pos;
-    uint8_t   fid;
+    uint32_t    pos;   // position or unsigned(-1) for TF element
+    union
+    {
+      uint8_t   fid;
+      BmStat    bms;
+    };
   };
 
  /*
@@ -70,192 +80,222 @@ namespace queries {
     return t = result, s;
   }
 
-  template <class MinPos, class MaxPos>
-  auto  UnpackWordPos(
-    unsigned* output,
-    size_t    maxLen, const std::string_view& source, MinPos minpos, MaxPos maxpos ) -> size_t
+  auto  UnpackTfArray( mtc::span<PosFid> output, std::string_view source ) -> std::pair<PosFid*, const char*>
   {
-    auto  srcPtr( source.data() );
-    auto  srcEnd( source.data() + source.size() );
-    auto  uEntry = unsigned(0);
-    auto  outPtr = output;
-    auto  outEnd = outPtr + maxLen;
+    unsigned  fcount;
+    uint16_t  ftprev = 0;
+    auto      srcptr = source.data();
+    auto      outptr = output.data();
+    auto      outend = output.size() + outptr;
 
-    for ( ; srcPtr < srcEnd && outPtr != outEnd && maxpos( uEntry ); ++uEntry )
+    for ( srcptr = ::FetchFrom( srcptr, fcount ), fcount >>= 2; fcount > 0 && outptr < outend; ++outptr, --fcount )
     {
-      unsigned  uOrder;
+      srcptr = ::FetchFrom( ::FetchFrom( srcptr, outptr->bms.format ), outptr->bms.occurs );
+        outptr->pos = unsigned(-1);
+        outptr->bms.format = ftprev = outptr->bms.format + ftprev + 1;
+        outptr->bms.occurs += 1;
+    }
+    return { outptr, srcptr };
+  }
 
-      srcPtr = Fetch( srcPtr, uOrder );
+ /*
+  * RerankTfArray( HitRange&... )
+  *
+  * Вычисляет BM25-фактор для термина исходя из последовательности полей и частот.
+  *
+  * Предполагается, что функция ranker() для каждой пары (field, count) возвращает
+  * значение IDF * w(field) * count / doc_size == IDF * w(field) * TF.
+  */
+  template <class RankField>
+  auto  RerankTfArray( Abstract::HitRange& output,
+    const std::string_view& source, const RankField& ranker, unsigned id ) -> const char*
+  {
+    unsigned  fcount;
+    uint16_t  ftprev = 0;
+    auto      srcptr = source.data();
+    auto      flfreq = double(0);
 
-      if ( minpos( (uEntry = (uOrder += uEntry) ) ) )
-        *outPtr++ = uEntry;
+    for ( srcptr = ::FetchFrom( srcptr, fcount ), fcount >>= 2; fcount > 0; --fcount )
+    {
+      uint16_t format;
+      uint16_t occurs;
+
+      srcptr = ::FetchFrom( ::FetchFrom( srcptr,
+        format ),
+        occurs );
+      flfreq += ranker( nullptr, ftprev = ftprev + format + 1, occurs + 1 );
     }
 
-    return unsigned(outPtr - output);
+    return MakeEntrySet( output, { unsigned(-1), id }, flfreq ), srcptr;
   }
 
   template <class MinPos, class MaxPos>
-  auto  UnpackWordPos(
-    PosFid*   output,
-    size_t    maxLen, const std::string_view& source, MinPos minpos, MaxPos maxpos ) -> size_t
+  auto  UnpackWordPos( mtc::span<PosFid> output,
+    const std::string_view& source, MinPos minpos, MaxPos maxpos ) -> size_t
   {
-    auto  srcPtr( source.data() );
-    auto  srcEnd( source.data() + source.size() );
-    auto  uEntry = 0U;
-    auto  outPtr = output;
-    auto  outEnd = outPtr + maxLen;
+    auto  srcptr( source.data() );
+    auto  srcend( source.data() + source.size() );
+    auto  outptr = output.data();
+    auto  outend = output.size() + outptr;
+    auto  bflags = *srcptr;
 
-    for ( ; srcPtr < srcEnd && outPtr != outEnd && maxpos( uEntry ); ++uEntry )
+  // check if has bm25 factors; extract stats
+    if ( (bflags & 0x01) != 0 )
+      std::tie( outptr, srcptr ) = UnpackTfArray( output, source );
+    else ++srcptr;
+
+  // decompress least fields if present
+    for ( auto uEntry = 0U; srcptr < srcend && outptr != outend && maxpos( uEntry ); ++uEntry )
     {
       unsigned  uOrder;
 
-      srcPtr = Fetch( srcPtr, uOrder );
+      srcptr = Fetch( srcptr, uOrder );
 
       if ( minpos( (uEntry = (uOrder += uEntry) ) ) )
-        *outPtr++ = { uEntry, 0xff };
+        *outptr++ = { uEntry, 0xff };
     }
 
-    return unsigned(outPtr - output);
+    return outptr - output.data();
+  }
+
+  template <class MinPos, class MaxPos>
+  auto  UnpackWordFid( mtc::span<PosFid>  output,
+    const std::string_view& source, MinPos minpos, MaxPos maxpos ) -> unsigned
+  {
+    auto      srcptr( source.data() );
+    auto      srcend( source.data() + source.size() );
+    auto      outptr = output.data();
+    auto      outend = output.size() + outptr;
+    auto      bflags = *srcptr;
+    uint32_t  uentry;
+    uint32_t  uindex;
+    uint8_t   getFid;
+
+  // check if has bm25 factors; extract stats
+    if ( (bflags & 0x01) != 0 )
+      std::tie( outptr, srcptr ) = UnpackTfArray( output, source );
+
+    if ( srcptr >= srcend )
+      return outptr - output.data();
+
+    if ( (bflags & 0x02) != 0 )
+    {
+      if ( (bflags & 0x01) == 0 )
+      {
+        srcptr = ::FetchFrom( ::FetchFrom( srcptr, getFid ), uentry );
+          getFid >>= 2;
+      } else srcptr = ::FetchFrom( ::FetchFrom( srcptr, uentry ), getFid );
+
+      for ( ; srcptr < srcend && outptr != outend && maxpos( uentry ); uentry += 1 + uindex )
+      {
+        if ( minpos( uentry ) )
+          *outptr++ = { uentry, getFid };
+        srcptr = ::FetchFrom( srcptr, uindex );
+      }
+    }
+      else
+    {
+      srcptr = ::FetchFrom( ::FetchFrom( srcptr, uentry ), getFid );
+
+      for ( ; srcptr < srcend && outptr != outend && maxpos( uentry ); uentry += 1 + uindex )
+      {
+        if ( minpos( uentry ) )
+          *outptr++ = { uentry, getFid };
+        srcptr = ::FetchFrom( ::FetchFrom( srcptr, uindex ), getFid );
+      }
+    }
+
+    return outptr - output.data();
   }
 
   template <class RankEntry, class MinPos, class MaxPos>
-  auto  UnpackWordPos(
-    Abstract::EntrySet* output,
-    size_t              maxLen, const std::string_view& source, const RankEntry& ranker,
-    MinPos              minpos,
-    MaxPos              maxpos, unsigned id ) -> unsigned
+  auto  UnpackWordPos( mtc::span<Abstract::HitRange> output,
+    const std::string_view& source, const RankEntry& ranker, MinPos minpos, MaxPos maxpos, unsigned id ) -> unsigned
   {
-    auto  srcPtr( source.data() );
-    auto  srcEnd( source.data() + source.size() );
-    auto  uEntry = unsigned(0);
-    auto  outPtr = output;
-    auto  outEnd = outPtr + maxLen;
+    auto  srcptr( source.data() );
+    auto  srcend( source.size() + srcptr );
+    auto  outptr = output.data();
+    auto  outend = output.size() + outptr;
+    auto  bflags = *srcptr;
 
-    for ( ; srcPtr < srcEnd && outPtr != outEnd && maxpos( uEntry ); ++uEntry )
+  // check if has bm25 factors; extract stats
+    if ( (bflags & 0x01) != 0 )
     {
-      unsigned  uOrder;
+      srcptr = RerankTfArray( *outptr, source, ranker, id );
+        outptr += outptr->weight > 0.0 ? 1 : 0;
+    } else ++srcptr;
+
+  // decompress least entries
+    for ( auto uentry = 0U; srcptr < srcend && outptr != outend && maxpos( uentry ); ++uentry )
+    {
+      unsigned  uindex;
       double    weight;
 
-      srcPtr = Fetch( srcPtr, uOrder );
+      srcptr = Fetch( srcptr, uindex );
 
-      if ( minpos( (uEntry = (uOrder += uEntry) ) ) && (weight = ranker( uEntry, 0xff )) > 0 )
-        MakeEntrySet( *outPtr++, { uEntry, id }, weight );
+      if ( minpos( uentry ) && (weight = ranker( uentry += uindex, 0xff )) > 0 )
+        MakeEntrySet( *outptr++, { uentry, id }, weight );
     }
 
-    return unsigned(outPtr - output);
-  }
-
-  template <class MinPos, class MaxPos>
-  auto  UnpackWordFid(
-    PosFid* output,
-    size_t  maxLen, const std::string_view& source, MinPos minpos, MaxPos maxpos ) -> unsigned
-  {
-    auto    srcPtr( source.data() );
-    auto    srcEnd( source.data() + source.size() );
-    auto    uEntry = unsigned(0);
-    auto    outPtr = output;
-    auto    outEnd = outPtr + maxLen;
-    uint8_t getFid;
-
-    if ( (*srcPtr & 0x01) != 0 )
-    {
-      unsigned ctlFid;
-
-      srcPtr = Fetch( Fetch( srcPtr, ctlFid ), uEntry );
-      getFid = ctlFid >> 2;
-
-      for ( ; outPtr != outEnd && maxpos( uEntry ); ++uEntry )
-      {
-        if ( minpos( uEntry ) )
-          *outPtr++ = { uEntry, getFid };
-
-        if ( srcPtr == srcEnd )
-          break;
-
-        srcPtr = Fetch( srcPtr, ctlFid );
-          uEntry += ctlFid;
-      }
-    }
-      else
-    {
-      srcPtr = Fetch( srcPtr, uEntry );
-      getFid = *srcPtr++;
-
-      for ( uEntry >>= 2; outPtr != outEnd && maxpos( uEntry ); ++uEntry )
-      {
-        unsigned  uOrder;
-
-        if ( minpos( uEntry ) )
-          *outPtr++ = { uEntry, getFid };
-
-        if ( srcPtr == srcEnd )
-          break;
-
-        srcPtr = Fetch( srcPtr, uOrder );
-          getFid = *srcPtr++;
-          uEntry += uOrder;
-      }
-    }
-
-    return unsigned(outPtr - output);
+    return outptr - output.data();
   }
 
   template <class RankEntry, class MinPos, class MaxPos>
-  auto  UnpackWordFid(
-    Abstract::EntrySet* output,
-    size_t              maxLen, const std::string_view& source, const RankEntry& ranker,
-    MinPos              minpos,
-    MaxPos              maxpos, unsigned id ) -> unsigned
+  auto  UnpackWordFid( mtc::span<Abstract::HitRange> output,
+    const std::string_view& source, const RankEntry& ranker, MinPos minpos, MaxPos maxpos, unsigned id ) -> unsigned
   {
-    auto    srcPtr( source.data() );
-    auto    srcEnd( source.data() + source.size() );
-    auto    uEntry = unsigned(0);
-    auto    outPtr = output;
-    auto    outEnd = outPtr + maxLen;
-    uint8_t getFid;
-    double  weight;
+    auto      srcptr( source.data() );
+    auto      srcend( source.size() + srcptr );
+    auto      outptr = output.data();
+    auto      outend = output.size() + outptr;
+    auto      bflags = *srcptr;
+    uint32_t  uentry;
+    uint32_t  uindex;
+    uint8_t   getFid;
+    double    weight;
 
-    if ( (*srcPtr & 0x01) != 0 )
+  // check if has bm25 factors; extract stats
+    if ( (bflags & 0x01) != 0 )
     {
-      unsigned ctlFid;
+      srcptr = RerankTfArray( *outptr, source, ranker, id );
+        outptr += outptr->weight > 0.0 ? 1 : 0;
 
-      srcPtr = Fetch( Fetch( srcPtr, ctlFid ), uEntry );
-        getFid = ctlFid >> 2;
+      if ( srcptr >= srcend )
+        return outptr - output.data();
+    }
 
-      for ( ; outPtr != outEnd && maxpos( uEntry ); ++uEntry )
+    if ( (bflags & 0x02) != 0 )
+    {
+      if ( (bflags & 0x01) == 0 )
       {
-        if ( minpos( uEntry ) && (weight = ranker( uEntry, getFid )) > 0 )
-          MakeEntrySet( *outPtr++, { uEntry, id }, weight );
+        srcptr = ::FetchFrom( ::FetchFrom( srcptr, getFid ), uentry );
+          getFid >>= 2;
+      } else srcptr = ::FetchFrom( ::FetchFrom( srcptr, uentry ), getFid );
 
-        if ( srcPtr == srcEnd )
-          break;
+      for ( ; outptr != outend && maxpos( uentry ); uentry += 1 + uindex )
+      {
+        if ( minpos( uentry ) && (weight = ranker( uentry, getFid )) > 0 )
+          MakeEntrySet( *outptr++, { uentry, getFid }, weight );
 
-        srcPtr = Fetch( srcPtr, ctlFid );
-          uEntry += ctlFid;
+        if ( srcptr < srcend )  srcptr = ::FetchFrom( srcptr, uindex );
+          else break;
       }
     }
       else
     {
-      srcPtr = Fetch( srcPtr, uEntry );
-        getFid = *srcPtr++;
+      srcptr = ::FetchFrom( ::FetchFrom( srcptr, uentry ), getFid );
 
-      for ( uEntry >>= 2; outPtr != outEnd && maxpos( uEntry ); ++uEntry )
+      for ( ; outptr != outend && maxpos( uentry ); uentry += 1 + uindex )
       {
-        unsigned  uOrder;
+        if ( minpos( uentry ) && (weight = ranker( uentry, getFid )) > 0 )
+          MakeEntrySet( *outptr++, { uentry, getFid }, weight );
 
-        if ( minpos( uEntry ) && (weight = ranker( uEntry, getFid )) > 0 )
-          MakeEntrySet( *outPtr++, { uEntry, id }, weight );
-
-        if ( srcPtr == srcEnd )
-          break;
-
-        srcPtr = Fetch( srcPtr, uOrder );
-        getFid = *srcPtr++;
-        uEntry += uOrder;
+        if ( srcptr < srcend )  srcptr = ::FetchFrom( ::FetchFrom( srcptr, uindex ), getFid );
+          else break;
       }
     }
 
-    return unsigned(outPtr - output);
+    return outptr - output.data();
   }
 
   template <size_t N>
@@ -280,72 +320,71 @@ namespace queries {
     if ( limits.uLower != 0 )
     {
       return limits.uUpper != (unsigned)-1 ?
-        UnpackWordPos( output, N, source, Pos::Min{ limits.uLower }, Pos::Max{ limits.uUpper } ) :
-        UnpackWordPos( output, N, source, Pos::Min{ limits.uLower }, Pos::Any{} );
+        UnpackWordPos( { output, N }, source, Pos::Min{ limits.uLower }, Pos::Max{ limits.uUpper } ) :
+        UnpackWordPos( { output, N }, source, Pos::Min{ limits.uLower }, Pos::Any{} );
     }
     return limits.uUpper != (unsigned)-1 ?
-      UnpackWordPos( output, N, source, Pos::Any{}, Pos::Max{ limits.uUpper } ) :
-      UnpackWordPos( output, N, source, Pos::Any{}, Pos::Any{} );
+      UnpackWordPos( { output, N }, source, Pos::Any{}, Pos::Max{ limits.uUpper } ) :
+      UnpackWordPos( { output, N }, source, Pos::Any{}, Pos::Any{} );
   }
 
   template <size_t N, class RankEntry>
   auto  UnpackWordPos(
-    Abstract::EntrySet (&output)[N], const std::string_view& source, const RankEntry& ranker, const Limits& limits, unsigned id ) -> unsigned
+    Abstract::HitRange (&output)[N], const std::string_view& source, const RankEntry& ranker, const Limits& limits, unsigned id ) -> unsigned
   {
     if ( limits.uLower != 0 )
     {
       return limits.uUpper != (unsigned)-1 ?
-        UnpackWordPos( output, N, source, ranker, Pos::Min{ limits.uLower }, Pos::Max{ limits.uUpper }, id ) :
-        UnpackWordPos( output, N, source, ranker, Pos::Min{ limits.uLower }, Pos::Any{}, id );
+        UnpackWordPos( { output, N }, source, ranker, Pos::Min{ limits.uLower }, Pos::Max{ limits.uUpper }, id ) :
+        UnpackWordPos( { output, N }, source, ranker, Pos::Min{ limits.uLower }, Pos::Any{}, id );
     }
     return limits.uUpper != (unsigned)-1 ?
-      UnpackWordPos( output, N, source, ranker, Pos::Any{}, Pos::Max{ limits.uUpper }, id ) :
-      UnpackWordPos( output, N, source, ranker, Pos::Any{}, Pos::Any{}, id );
+      UnpackWordPos( { output, N }, source, ranker, Pos::Any{}, Pos::Max{ limits.uUpper }, id ) :
+      UnpackWordPos( { output, N }, source, ranker, Pos::Any{}, Pos::Any{}, id );
   }
 
   inline
-  auto  UnpackWordFid(
-    PosFid* output, size_t  maxlen, const std::string_view& source, const Limits& limits ) -> unsigned
+  auto  UnpackWordFid( mtc::span<PosFid> output,
+    const std::string_view& source, const Limits& limits ) -> unsigned
   {
     if ( limits.uLower != 0 )
     {
       return limits.uUpper != (unsigned)-1 ?
-        UnpackWordFid( output, maxlen, source, Pos::Min{ limits.uLower }, Pos::Max{ limits.uUpper } ) :
-        UnpackWordFid( output, maxlen, source, Pos::Min{ limits.uLower }, Pos::Any{} );
+        UnpackWordFid( output, source, Pos::Min{ limits.uLower }, Pos::Max{ limits.uUpper } ) :
+        UnpackWordFid( output, source, Pos::Min{ limits.uLower }, Pos::Any{} );
     }
     return limits.uUpper != (unsigned)-1 ?
-      UnpackWordFid( output, maxlen, source, Pos::Any{}, Pos::Max{ limits.uUpper } ) :
-      UnpackWordFid( output, maxlen, source, Pos::Any{}, Pos::Any{} );
+      UnpackWordFid( output, source, Pos::Any{}, Pos::Max{ limits.uUpper } ) :
+      UnpackWordFid( output, source, Pos::Any{}, Pos::Any{} );
   }
 
   template <size_t N>
   auto  UnpackWordFid(
     PosFid  (&output)[N], const std::string_view& source, const Limits& limits ) -> unsigned
   {
-    return UnpackWordFid( output, N, source, limits );
+    return UnpackWordFid( { output, N }, source, limits );
   }
 
   template <class RankEntry>
-  auto  UnpackWordFid(
-    Abstract::EntrySet* output,
-    size_t              maxlen, const std::string_view& source, const RankEntry& ranker, const Limits& limits, unsigned id ) -> unsigned
+  auto  UnpackWordFid( mtc::span<Abstract::HitRange> output,
+    const std::string_view& source, const RankEntry& ranker, const Limits& limits, unsigned id ) -> unsigned
   {
     if ( limits.uLower != 0 )
     {
       return limits.uUpper != (unsigned)-1 ?
-        UnpackWordFid( output, maxlen, source, ranker, Pos::Min{ limits.uLower }, Pos::Max{ limits.uUpper }, id ) :
-        UnpackWordFid( output, maxlen, source, ranker, Pos::Min{ limits.uLower }, Pos::Any{}, id );
+        UnpackWordFid( output, source, ranker, Pos::Min{ limits.uLower }, Pos::Max{ limits.uUpper }, id ) :
+        UnpackWordFid( output, source, ranker, Pos::Min{ limits.uLower }, Pos::Any{}, id );
     }
     return limits.uUpper != (unsigned)-1 ?
-      UnpackWordFid( output, maxlen, source, ranker, Pos::Any{}, Pos::Max{ limits.uUpper }, id ) :
-      UnpackWordFid( output, maxlen, source, ranker, Pos::Any{}, Pos::Any{}, id );
+      UnpackWordFid( output, source, ranker, Pos::Any{}, Pos::Max{ limits.uUpper }, id ) :
+      UnpackWordFid( output, source, ranker, Pos::Any{}, Pos::Any{}, id );
   }
 
   template <size_t N, class RankEntry>
   auto  UnpackWordFid(
-    Abstract::EntrySet (&output)[N], const std::string_view& source, const RankEntry& ranker, const Limits& limits, unsigned id ) -> unsigned
+    Abstract::HitRange (&output)[N], const std::string_view& source, const RankEntry& ranker, const Limits& limits, unsigned id ) -> unsigned
   {
-    return UnpackWordFid( output, N, source, ranker, limits, id );
+    return UnpackWordFid( { output, N }, source, ranker, limits, id );
   }
 
 }}

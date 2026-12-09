@@ -11,20 +11,21 @@ namespace queries {
     const mtc::zval&  zparams;
 
   public:
-    Operator( const std::string&, const mtc::zval& );
+    Operator( const mtc::zmap::key&, const mtc::zval& );
     Operator( const Operator& ) = default;
 
-    auto  GetVector() const -> const mtc::array_zval&;
-    auto  GetString() const -> const mtc::widestr;
+    auto  GetCmdStr() const -> const char*;
     auto  GetStruct() const -> const mtc::zmap&;
+    auto  GetVector() const -> const mtc::array_zval&;
 
-    operator const char*() const;
   template <class T>
     bool  operator != ( T t ) const {  return !(*this == t);  }
     bool  operator == ( const char* ) const;
   };
 
-  Operator  GetOperator( const mtc::zval& );
+  auto  GetOperator( const mtc::zval& ) -> Operator;
+  auto  GetWordText( const mtc::zmap& ) -> mtc::widestr;
+  auto  GetArgOrder( const mtc::zmap& ) -> unsigned;
 
 }}
 

@@ -7,24 +7,13 @@ namespace queries {
 
   // Operator implementation
 
-  Operator::Operator( const std::string& cmd, const mtc::zval& var ):
+  Operator::Operator( const mtc::zmap::key& cmd, const mtc::zval& var ):
     command( cmd ),
     zparams( var )  {}
 
-  auto  Operator::GetVector() const -> const mtc::array_zval&
+  auto  Operator::GetCmdStr() const -> const char*
   {
-    if ( zparams.get_type() != mtc::zval::z_array_zval )
-      throw std::invalid_argument( "operator value has to point to array" );
-    return *zparams.get_array_zval();
-  }
-
-  auto  Operator::GetString() const -> const mtc::widestr
-  {
-    if ( zparams.get_type() == mtc::zval::z_charstr )
-      return codepages::mbcstowide( codepages::codepage_utf8, *zparams.get_charstr() );
-    if ( zparams.get_type() == mtc::zval::z_widestr )
-      return *zparams.get_widestr();
-    throw std::invalid_argument( "operator has to handle string" );
+    return command.c_str();
   }
 
   auto  Operator::GetStruct() const -> const mtc::zmap&
@@ -34,9 +23,11 @@ namespace queries {
     return *zparams.get_zmap();
   }
 
-  Operator::operator const char *() const
+  auto  Operator::GetVector() const -> const mtc::array_zval&
   {
-    return command.c_str();
+    if ( zparams.get_type() != mtc::zval::z_array_zval )
+      throw std::invalid_argument( "operator value has to point to array" );
+    return *zparams.get_array_zval();
   }
 
   bool  Operator::operator == ( const char* str ) const
@@ -46,7 +37,7 @@ namespace queries {
 
   //
 
-  Operator  GetOperator( const mtc::zval& query )
+  auto  GetOperator( const mtc::zval& query ) -> Operator
   {
     switch ( query.get_type() )
     {
@@ -70,6 +61,32 @@ namespace queries {
       default:
         throw std::invalid_argument( "invalid query type" );
     }
+  }
+
+  auto  GetWordText( const mtc::zmap& word ) -> mtc::widestr
+  {
+    auto  pvalue = word.get( "text" );
+
+    if ( pvalue == nullptr )
+      throw std::invalid_argument( "invalid word/wildcard query format" );
+    switch ( pvalue->get_type() )
+    {
+      case mtc::zval::z_charstr:
+        return codepages::mbcstowide( codepages::codepage_utf8, *pvalue->get_charstr() );
+      case mtc::zval::z_widestr:
+        return *pvalue->get_widestr();
+      default:
+        throw std::invalid_argument( "unexpected word/wilcard 'text' field type" );
+    }
+  }
+
+  auto  GetArgOrder( const mtc::zmap& word ) -> unsigned
+  {
+    auto  pvalue = word.get( "term" );
+
+    if ( pvalue == nullptr )
+      throw std::invalid_argument( "invalid word/wildcard query format" );
+    return pvalue->cast_to_word32( 0 );
   }
 
 }}

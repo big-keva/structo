@@ -8,7 +8,7 @@ namespace queries {
 
   using IEntities = IContentsIndex::IEntities;
   using Reference = IEntities::Reference;
-  using BM25Term  = Abstract::BM25Term;
+  using BM25Term  = Abstract::BmFactor;
 
  /*
   * MiniQueryBase обеспечивает синхронное продвижение по форматам вместе с координатами
@@ -42,7 +42,7 @@ namespace queries {
       {
         auto  enstat = docStats->Find( udocid );
 
-        if ( enstat.uEntity == udocid ) ::FetchFrom( enstat.details.data(), abstract.nWords );
+        if ( enstat.uEntity == udocid ) ::FetchFrom( enstat.details.data(), abstract.docSize );
           else return abstract = {};
       }
       return abstract;
@@ -75,7 +75,7 @@ namespace queries {
     mtc::api<IEntities> entBlock;
     const unsigned      datatype;
     Reference           docRefer;
-    Abstract::BM25Term  bm25Term;
+    Abstract::BmFactor  bm25Term;
 
   };
 

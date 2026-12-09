@@ -63,8 +63,8 @@ template <class T>
   auto  GetOperator( const Token*, const Token* ) -> Operator;
   auto  GetFunction( const Token*, const Token* ) -> Function;
   auto  GetExpLen( const Token*, const Token* ) -> size_t;
-  auto  ParseField( unsigned, const Token*, const Token* ) -> mtc::zval;
-  auto  ParseContext( const Token*, const Token* ) -> mtc::zval;
+  auto  ParseField( unsigned, const Token*, const Token*, unsigned* ) -> mtc::zval;
+  auto  ParseContext( const Token*, const Token*, unsigned* ) -> mtc::zval;
 
   auto  GetOperator( const Token* beg, const Token* end ) -> Operator
   {
@@ -230,10 +230,11 @@ template <class T>
     return stt == ssSettled ? len : throw ParseError( "unexpected end of string" );
   }
 
-  auto  CreateWord( const Token* ptrtop, const Token* ptrend ) -> mtc::zval
+  auto  CreateWord( const Token* ptrtop, const Token* ptrend, unsigned* pArgId ) -> mtc::zval
   {
     auto  mkword = mtc::widestr();
     auto  isText = true;
+    auto  uArgId = pArgId != nullptr ? (*pArgId)++ : 0;
 
     for ( auto esc = false; ptrtop != ptrend; ++ptrtop )
     {
@@ -244,10 +245,21 @@ template <class T>
         mkword += { ptrtop->pwsstr, ptrtop->length };
       }
     }
-    return !isText ? mtc::zmap{ { "wildcard", mkword } } : mtc::zval( mkword );
+    if ( isText )
+    {
+      return mtc::zmap{ { "word", mtc::zmap{
+        { "text", mkword },
+        { "term", uArgId } } } };
+    }
+      else
+    {
+      return mtc::zmap{ { "wildcard", mtc::zmap{
+        { "text", mkword },
+        { "term", uArgId } } } };
+    }
   }
 
-  auto  ParseQuery( const Token* ptrtop, const Token* ptrend ) -> mtc::zval
+  auto  ParseQuery( const Token* ptrtop, const Token* ptrend, unsigned* pArgId ) -> mtc::zval
   {
    /*
     * Снять возможные парные скобки
@@ -321,7 +333,7 @@ template <class T>
         breaks.emplace_back( breaks.back().second + divide.size, ptrend );
 
         for ( auto& next: breaks )
-          subset.emplace_back( ParseQuery( next.first, next.second ) );
+          subset.emplace_back( ParseQuery( next.first, next.second, pArgId ) );
 
         return mtc::zmap{ { divide.to_string(), std::move( subset ) } };
       }
@@ -334,10 +346,10 @@ template <class T>
         switch ( fn.code )
         {
           case Function::context:
-            return ParseContext( ptrtop + 2, ptrend - 1 );
+            return ParseContext( ptrtop + 2, ptrend - 1, pArgId );
           case Function::cover:
           case Function::match:
-            return ParseField( fn.code, ptrtop + 2, ptrend - 1 );
+            return ParseField( fn.code, ptrtop + 2, ptrend - 1, pArgId );
           default:  throw std::logic_error( "unsupported function" );
         }
       }
@@ -346,7 +358,7 @@ template <class T>
       * Проверить однословный термин
       */
       if ( (explen = GetExpLen( ptrtop, ptrend )) == size_t(ptrend - ptrtop) )
-        return CreateWord( ptrtop, ptrend );
+        return CreateWord( ptrtop, ptrend, pArgId );
 
      /*
       * Разбить последовательность терминов, заранее зная, что как минимум первый в ряду - именно
@@ -356,7 +368,7 @@ template <class T>
       */
       for ( auto pwnext = ptrtop; pwnext != ptrend; )
       {
-        subset.emplace_back( ParseQuery( pwnext, pwnext + explen ) );
+        subset.emplace_back( ParseQuery( pwnext, pwnext + explen, pArgId ) );
 
         if ( (pwnext += explen) < ptrend )
           explen = GetExpLen( pwnext, ptrend );
@@ -376,7 +388,7 @@ template <class T>
     return {};
   }
 
-  auto  ParseContext( const Token* ptrtop, const Token* ptrend ) -> mtc::zval
+  auto  ParseContext( const Token* ptrtop, const Token* ptrend, unsigned* pArgId ) -> mtc::zval
   {
     widechar* pwsend;
     unsigned  ulimit = mtc::w_strtoul( ptrtop->pwsstr, &pwsend, 0 );
@@ -393,10 +405,10 @@ template <class T>
     return mtc::zmap{
       { "limit", mtc::zmap{
         { "context", ulimit },
-        { "query", ParseQuery( ptrtop + 2, ptrend ) } } } };
+        { "query", ParseQuery( ptrtop + 2, ptrend, pArgId ) } } } };
   }
 
-  auto  ParseField( unsigned fn, const Token* ptrtop, const Token* ptrend ) -> mtc::zval
+  auto  ParseField( unsigned fn, const Token* ptrtop, const Token* ptrend, unsigned* pArgId ) -> mtc::zval
   {
     mtc::array_charstr  fields;
     bool                waitOp;
@@ -437,14 +449,14 @@ template <class T>
       return mtc::zmap{
         { fn == Function::cover ? "cover" : "match", mtc::zmap{
           { "field", std::move( fields.front() ) },
-          { "query", ParseQuery( ptrtop, ptrend ) } } } };
+          { "query", ParseQuery( ptrtop, ptrend, pArgId ) } } } };
     }
       else
     {
       return mtc::zmap{
         { fn == Function::cover ? "cover" : "match", mtc::zmap{
           { "field", std::move( fields ) },
-          { "query", ParseQuery( ptrtop, ptrend ) } } } };
+          { "query", ParseQuery( ptrtop, ptrend, pArgId ) } } } };
     }
   }
 
@@ -452,8 +464,9 @@ template <class T>
   {
     auto  intext = DeliriX::Text( mtc::widestr{ str, len } );
     auto  wbreak = context::Processor().WordBreak( intext );
+    auto  uArgId = 0U;
 
-    return ParseQuery( wbreak.GetTokens().data(), wbreak.GetTokens().data() + wbreak.GetTokens().size() );
+    return ParseQuery( wbreak.GetTokens().data(), wbreak.GetTokens().data() + wbreak.GetTokens().size(), &uArgId );
   }
 
 }}

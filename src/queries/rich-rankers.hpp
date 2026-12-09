@@ -20,10 +20,11 @@ namespace queries {
     TermRanker() = default;
     TermRanker( const TermRanker& );
     TermRanker& operator=( const TermRanker& );
-    TermRanker( const FieldSet&, const context::Lexeme&, double, bool strict );
+    TermRanker( const FieldHandler&, const FieldSet&, const context::Lexeme&, double, bool strict );
 
   // rank
     double  operator()( unsigned tag, uint8_t fid ) const;
+    double  operator()( unsigned tag ) const;
 
   protected:
     RankerData* ranker = nullptr;
@@ -56,6 +57,13 @@ namespace queries {
     if ( ranker != nullptr && tag < ranker->tagOffset.size() && (tag = ranker->tagOffset[tag]) != unsigned(-1) )
       return ranker->fidWeight[tag + fid];
     return 0.2;
+  }
+
+  inline  auto  TermRanker::operator()( unsigned tag ) const -> double
+  {
+    if ( ranker != nullptr && tag < ranker->tagOffset.size() && (tag = ranker->tagOffset[tag]) != unsigned(-1) )
+      return ranker->fidWeight[tag + 256];
+    return 0.0;
   }
 
 }}

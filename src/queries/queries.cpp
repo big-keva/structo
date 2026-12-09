@@ -3,27 +3,31 @@
 namespace structo {
 namespace queries {
 
-  auto  GetQuotation( const Abstract& abstract ) -> Abstract::Entries
+  auto  GetPositions( const Abstract& abstr ) -> Abstract
   {
-    return abstract.dwMode == Abstract::Rich ?
-      abstract.entries : Abstract::Entries{ nullptr, nullptr };
+    auto  output = abstr;
+
+    while ( output.pbeg != output.pend && output.pbeg->limits.uMin == unsigned(-1) )
+      ++output.pbeg;
+
+    return output;
   }
 
-  auto  MakeAbstract( mtc::Arena& memory, const std::initializer_list<Abstract::EntrySet>& entset ) -> Abstract
+  auto  MakeAbstract( mtc::Arena& memory, const std::initializer_list<Abstract::HitRange>& entset ) -> Abstract
   {
-    auto      entryBuf = memory.get_allocator<Abstract::EntrySet>().allocate( entset.size() );
-    Abstract  abstract{ Abstract::Rich, 1234, { entryBuf, entryBuf + entset.size() } };
+    auto      entryBuf = memory.get_allocator<Abstract::HitRange>().allocate(entset.size() );
+    Abstract  abstract{ entryBuf, entryBuf + entset.size() };
 
     for ( auto& next: entset )
-      new( entryBuf++ ) Abstract::EntrySet( next );
+      new( entryBuf++ ) Abstract::HitRange(next );
 
     return abstract;
   }
 
-  auto  MakeEntrySet( mtc::Arena& memory, const std::initializer_list<Abstract::EntryPos>& posset, double weight ) -> Abstract::EntrySet
+  auto  MakeEntrySet( mtc::Arena& memory, const std::initializer_list<Abstract::HitPoint>& posset, double weight ) -> Abstract::HitRange
   {
-    auto  entryPtr = memory.get_allocator<Abstract::EntryPos>().allocate( posset.size() );
-    auto  entrySet = Abstract::EntrySet();
+    auto  entryPtr = memory.get_allocator<Abstract::HitPoint>().allocate(posset.size() );
+    auto  entrySet = Abstract::HitRange();
 
     entrySet.limits = { unsigned(-1), 0U };
     entrySet.weight = weight;
@@ -38,10 +42,10 @@ namespace queries {
     return entrySet;
   }
 
-  auto  MakeEntrySet( mtc::Arena& memory, const std::initializer_list<unsigned>& posset, double weight ) -> Abstract::EntrySet
+  auto  MakeEntrySet( mtc::Arena& memory, const std::initializer_list<unsigned>& posset, double weight ) -> Abstract::HitRange
   {
-    auto  entryPtr = memory.get_allocator<Abstract::EntryPos>().allocate( posset.size() );
-    auto  entrySet = Abstract::EntrySet();
+    auto  entryPtr = memory.get_allocator<Abstract::HitPoint>().allocate(posset.size() );
+    auto  entrySet = Abstract::HitRange();
 
     entrySet.limits = { unsigned(-1), 0U };
     entrySet.weight = weight;

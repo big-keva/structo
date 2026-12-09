@@ -5,7 +5,8 @@
 namespace structo {
 namespace queries {
 
-  void  LoadQueryTerms( mtc::zmap& terms, const mtc::zval& query );
+  void  LoadQueryTerms( mtc::zmap&, const mtc::zval& query );
+  void  LoadTermsOrder( mtc::array_widestr&, const mtc::zval& query );
 
   void  LoadQueryTerms( mtc::zmap& terms, const mtc::array_zval& query )
   {
@@ -18,10 +19,10 @@ namespace queries {
     auto  op = GetOperator( query );
 
     if ( op == "word" )
-      return (void)(terms[op.GetString()] = mtc::zmap{ { "count", uint32_t(0) } });
+      return (void)(terms[GetWordText( op.GetStruct() )] = mtc::zmap{ { "count", uint32_t(0) } });
 
     if ( op == "wildcard" )
-      return (void)(terms[widechar('{') + op.GetString() + widechar('}')] = mtc::zmap{ { "count", uint32_t(0) } });
+      return (void)(terms[widechar('{') + GetWordText( op.GetStruct() ) + widechar('}')] = mtc::zmap{ { "count", uint32_t(0) } });
 
     if ( op == "&&" || op == "||" || op == "quote" || op == "order" || op == "fuzzy" || op == "!" )
       return LoadQueryTerms( terms, op.GetVector() );
@@ -35,7 +36,7 @@ namespace queries {
     }
 
     throw std::logic_error( mtc::strprintf( "unknown operator '%s' @"
-      __FILE__ ":" LINE_STRING, (const char*)op ) );
+      __FILE__ ":" LINE_STRING, op.GetCmdStr() ) );
   }
 
   auto  LoadQueryTerms( const mtc::zval& query ) -> mtc::zmap
@@ -45,6 +46,48 @@ namespace queries {
       { "terms-range-map", mtc::zmap{} } };
 
     return LoadQueryTerms( *terms.get_zmap( "terms-range-map" ), query ), terms;
+  }
+
+  void  LoadTermsOrder( mtc::array_widestr& order, const mtc::array_zval& query )
+  {
+    for ( auto& next: query )
+      LoadTermsOrder( order, next );
+  }
+
+  void  LoadTermsOrder( mtc::array_widestr& order, const mtc::zval& query )
+  {
+    auto  op = GetOperator( query );
+
+    if ( op == "word" || op == "wildcard" )
+    {
+      auto  uindex = GetArgOrder( op.GetStruct() );
+
+      if ( order.size() <= uindex )
+        order.resize( uindex + 1 );
+
+      return void(order[uindex] = GetWordText( op.GetStruct() ));
+    }
+
+    if ( op == "&&" || op == "||" || op == "quote" || op == "order" || op == "fuzzy" || op == "!" )
+      return LoadTermsOrder( order, op.GetVector() );
+
+    if ( op == "cover" || op == "match" || op == "limit" )
+    {
+      auto  pquery = op.GetStruct().get( "query" );
+
+      return pquery != nullptr ? LoadTermsOrder( order, *pquery ) :
+        throw std::invalid_argument( "missing 'query' as limited object" );
+    }
+
+    throw std::logic_error( mtc::strprintf( "unknown operator '%s' @"
+      __FILE__ ":" LINE_STRING, op.GetCmdStr() ) );
+  }
+
+  auto  LoadTermsOrder( const mtc::zval& query ) -> mtc::array_widestr
+  {
+    auto  order = std::vector<mtc::widestr>();
+
+    return LoadTermsOrder( order, query ), order;
   }
 
   auto  RankLexeme(
@@ -67,7 +110,7 @@ namespace queries {
 
     // get approximated count
     return {
-      { "count", ncount = uint32_t(ntotal * (1.0 - weight)) },
+      { "count", ncount = round( ntotal * (1.0 - weight) ) },
       { "range", double(ncount != 0 ? log( (1.0 + ntotal) / ncount ) / log(1.0 + ntotal) : 0.0) } };
   }
 
@@ -78,7 +121,7 @@ namespace queries {
   {
     auto  lexTerms = lproc.Lemmatize( token, context::Processor::as_wildcard );
     auto  keyTempl = context::Key( 0xff, codepages::strtolower( token ) );
-    auto  iterator = index->ListContents( { keyTempl.data(), keyTempl.size() } );
+    auto  wildcard = index->ListContents( { keyTempl.data(), keyTempl.size() } );
     auto  docTotal = index->GetMaxIndex() * 1.0;
     auto  negRange = 1.0;
     auto  keyCount = uint32_t{};
@@ -88,8 +131,11 @@ namespace queries {
       negRange *= 1.0 - index->GetKeyStats( { next->data(), next->size() } ).nCount / docTotal;
 
   // get additional probability for terms
-    for ( auto next = iterator->Curr(); next.size() != 0 && negRange >= 0.01; next = iterator->Next() )
-      negRange *= 1.0 - index->GetKeyStats( next ).nCount / docTotal;
+    if ( wildcard != nullptr )
+    {
+      for ( auto next = wildcard->Curr(); next.size() != 0 && negRange >= 0.01; next = wildcard->Next() )
+        negRange *= 1.0 - index->GetKeyStats( next ).nCount / docTotal;
+    }
 
     // get approximated count
     return {

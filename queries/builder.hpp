@@ -11,6 +11,9 @@ namespace queries {
   auto  LoadQueryTerms(
     const mtc::zval&                query ) -> mtc::zmap;
 
+  auto  LoadTermsOrder(
+    const mtc::zval&                query ) -> std::vector<mtc::widestr>;
+
   auto  RankQueryTerms(
     const mtc::zmap&                terms,
     const mtc::api<IContentsIndex>& index,

@@ -11,8 +11,8 @@
 namespace structo {
 namespace queries {
 
-  using EntryPos = Abstract::EntryPos;
-  using EntrySet = Abstract::EntrySet;
+  using EntryPos = Abstract::HitPoint;
+  using EntrySet = Abstract::HitRange;
 
   using IEntities = IContentsIndex::IEntities;
   using Reference = IEntities::Reference;
@@ -159,7 +159,7 @@ namespace queries {
       }
       auto  GetChunks( uint32_t id, mtc::span<const char> ft, const Limits& lm ) -> const Abstract&
       {
-        return abstract.dwMode == abstract.None && docFound == id ?
+        return abstract.entries.empty() && docFound == id ?
           abstract = subQuery->GetChunks( id, ft, lm ) : abstract;
       }
     };
@@ -333,7 +333,7 @@ namespace queries {
       auto      fmtbeg = ::FetchFrom( fmtRefer.details.data(), nWords );
 
       abstract = GetChunks( tofind, { fmtbeg, size_t(fmtRefer.details.data() + fmtRefer.details.size() - fmtbeg) } );
-        abstract.nWords = nWords;
+        abstract.docSize = nWords;
       return abstract;
     }
     return abstract = {};
@@ -405,7 +405,7 @@ namespace queries {
   */
   Abstract& RichQueryTerm::GetChunks( uint32_t tofind, mtc::span<const char> fmt, const Limits& lim )
   {
-    if ( docRefer.uEntity == tofind && abstract.dwMode == Abstract::None )
+    if ( docRefer.uEntity == tofind && abstract.entries.empty() )
     {
       auto  format = context::formats::FormatBox( fmt );
       auto  ranker = [&]( unsigned pos, uint8_t fid ) -> double
@@ -415,7 +415,7 @@ namespace queries {
         UnpackWordFid( entryBuf, docRefer.details, ranker, lim, 0 );
 
       if ( numEnt != 0 )
-        abstract = { Abstract::Rich, 0, entryBuf, entryBuf + numEnt };
+        abstract = { 0, entryBuf, entryBuf + numEnt };
     }
     return abstract;
   }
@@ -491,7 +491,7 @@ namespace queries {
       const TermRanker& ranker;
     };
 
-    if ( abstract.dwMode == Abstract::None )
+    if ( abstract.entries.empty() )
     {
       auto      format = context::formats::FormatBox( ftbuff );
       auto      pfound = (PosSet*)alloca( blockSet.size() * sizeof(PosSet) );
