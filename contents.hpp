@@ -26,14 +26,6 @@ namespace structo
     EntryView( const std::string_view& k, const std::string_view& v, unsigned b ):
       key( k ), val( v ), bid( b )  {}
   };
-/*
-  struct EntryPack: mtc::span<const EntryView>
-  {
-    using span::span;
-
-    EntryPack( const std::initializer_list<EntryView>& l ): span( l ) {}
-  };
- */
 
   class EntityId: public std::string_view, protected mtc::api<const mtc::Iface>
   {
