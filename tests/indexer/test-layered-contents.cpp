@@ -1,5 +1,6 @@
 # include "../../indexer/layered-contents.hpp"
 # include "../../indexer/static-contents.hpp"
+# include "../../exceptions.hpp"
 # include "../../compat.hpp"
 # include <mtc/test-it-easy.hpp>
 # include <mtc/zmap.h>
@@ -48,6 +49,8 @@ public:
     {  return new MockEntity( std::string( id ), 1 );  }
   auto  GetMaxIndex() const -> uint32_t override
     {  return 1;  }
+  void  StashEntity( EntityId ) override
+    {}
   auto  GetKeyBlock( const std::string_view& ) const -> mtc::api<IEntities> override
     {  return nullptr;  }
   auto  GetKeyStats( const std::string_view& ) const -> BlockInfo override
@@ -67,7 +70,7 @@ TestItEasy::RegisterFunc  layered_contents( []()
   {
     TEST_CASE( "index/layered-contents" )
     {
-      SECTION( "Layered cintents index may be created directly" )
+      SECTION( "layered contents index may be created directly" )
       {
         mtc::api<IContentsIndex> index;
 
@@ -82,7 +85,7 @@ TestItEasy::RegisterFunc  layered_contents( []()
             REQUIRE( index->GetKeyBlock( "aaa" ) == nullptr );
             REQUIRE( index->GetMaxIndex() == 0 );
             REQUIRE( index->Reduce().ptr() == index.ptr() );
-            REQUIRE_EXCEPTION( index->SetEntity( "i1" ), std::logic_error );
+            REQUIRE_EXCEPTION( index->SetEntity( "i1" ), structo::index_readonly );
             REQUIRE_NOTHROW( index->Commit() );
           }
         }

@@ -2,6 +2,7 @@
 # include "../../storage/posix-fs.hpp"
 # include "../../src/indexer/commit-contents.hpp"
 # include "../../compat.hpp"
+# include "../../exceptions.hpp"
 # include <mtc/recursive_shared_mutex.hpp>
 # include <mtc/test-it-easy.hpp>
 # include <mtc/zmap.h>
@@ -97,7 +98,10 @@ public:
     {  throw std::logic_error( "invalid call" );  }
   auto  SetExtras( EntityId, const std::string_view& ) -> mtc::api<const IEntity> override
     {  throw std::logic_error( "invalid call" );  }
-  auto  GetMaxIndex() const -> uint32_t   {  return 1000;  }
+  auto  GetMaxIndex() const -> uint32_t
+    {  return 1000;  }
+  void  StashEntity( EntityId ) override
+    {}
   auto  GetKeyBlock( const std::string_view& ) const -> mtc::api<IEntities>
     {  throw std::logic_error( "invalid call" );  }
   auto  GetKeyStats( const std::string_view& ) const -> BlockInfo
@@ -138,7 +142,7 @@ TestItEasy::RegisterFunc  commit_contents( []()
           auto                    index = indexer::commit::Contents().Create( &amock, {} );
 
           SECTION( "SetEntity(...) must not be called causes std::logic_error" )
-            {  REQUIRE_EXCEPTION( index->SetEntity( "aaa" ), std::logic_error );  }
+            {  REQUIRE_EXCEPTION( index->SetEntity( "aaa" ), structo::index_readonly );  }
           SECTION( "GetMaxIndex() is forwarded to index being commited" )
             {  REQUIRE( index->GetMaxIndex() == 1000 );  }
           SECTION( "GetKeyStats() is forwarded to index being commited" )

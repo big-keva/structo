@@ -90,9 +90,9 @@ TestItEasy::RegisterFunc  index_layers( []()
             }
             SECTION( "existing entities are found with overriden index" )
             {
-              if ( REQUIRE_NOTHROW( flakes.getEntity( "i1" ) ) )
+              if ( REQUIRE_NOTHROW( flakes.getEntity( "i1" ) )
+                && REQUIRE( flakes.getEntity( "i1" ) != nullptr ) )
               {
-                REQUIRE( flakes.getEntity( "i1" ) != nullptr );
                 REQUIRE( flakes.getEntity( "i1" )->GetIndex() == 1 );
               }
               if ( REQUIRE_NOTHROW( flakes.getEntity( "i4" ) ) )

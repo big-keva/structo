@@ -1,6 +1,7 @@
 # include "../../context/x-contents.hpp"
 # include "../../context/processor.hpp"
 # include "../../queries/builder.hpp"
+# include "../../queries/parser.hpp"
 # include "../../src/queries/field-set.hpp"
 # include "../../indexer/dynamic-contents.hpp"
 # include <DeliriX/DOM-dump.hpp>
@@ -65,6 +66,7 @@ TestItEasy::RegisterFunc  test_mini_queries( []()
     SECTION( "mini query may be created from it's structured representation" )
     {
       mtc::api<queries::IQuery> query;
+      queries::Abstract         abstr;
 
       SECTION( "* invalid query causes std::invalid_argument" )
       {
@@ -72,146 +74,96 @@ TestItEasy::RegisterFunc  test_mini_queries( []()
       }
       SECTION( "* for non-collection term the query is empty" )
       {
-        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, "Платон" ) ) )
+        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, queries::ParseQuery( "Платон" ) ) ) )
           REQUIRE( query == nullptr );
       }
       SECTION( "* existing term produces a query" )
       {
-        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, "Городской" ) )
+        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, queries::ParseQuery( "Городской" ) ) )
           && REQUIRE( query != nullptr ) )
         {
-          if ( REQUIRE( query->SearchDoc( 1 ) == 1 ) )
-          {
-            auto  abstract = query->GetTuples( 1 );
+          if ( REQUIRE( query->SearchDoc( 1 ) == 1 )
+            && REQUIRE( (abstr = query->GetTuples( 1 )).size() == 1 ) )
+               REQUIRE( abstr.front().spread.IsTF() );
 
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 1 );
-          }
-          if ( REQUIRE( query->SearchDoc( 2 ) == 3 ) )
-          {
-            auto  abstract = query->GetTuples( 3 );
-
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 1 );
-          }
+          if ( REQUIRE( query->SearchDoc( 2 ) == 3 )
+            && REQUIRE( (abstr = query->GetTuples( 3 )).size() == 1 ) )
+               REQUIRE( abstr.front().spread.IsTF() );
         }
-        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, "фонарь", {} ) )
+        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, queries::ParseQuery( "фонарь" ), {} ) )
           && REQUIRE( query != nullptr ) )
         {
-          if ( REQUIRE( query->SearchDoc( 1 ) == 1 ) )
-          {
-            auto  abstract = query->GetTuples( 1 );
+          if ( REQUIRE( query->SearchDoc( 1 ) == 1 )
+            && REQUIRE( (abstr = query->GetTuples( 1 )).size() == 1 ) )
+               REQUIRE( abstr.front().spread.IsTF() );
 
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-          }
-          if ( REQUIRE( query->SearchDoc( 2 ) == 2 ) )
-          {
-            auto  abstract = query->GetTuples( 2 );
-
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-          }
+          if ( REQUIRE( query->SearchDoc( 2 ) == 2 )
+            && REQUIRE( (abstr = query->GetTuples( 2 )).size() == 1 ) )
+               REQUIRE( abstr.front().spread.IsTF() );
         }
       }
       SECTION( "* wildcard produces a complex query " )
       {
-        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, mtc::zmap{
-          { "wildcard", "с*й" } }, {} ) ) && REQUIRE( query != nullptr ) )
+        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, queries::ParseQuery( "с*й" ), {} ) )
+          && REQUIRE( query != nullptr ) )
         {
-          if ( REQUIRE( query->SearchDoc( 1 ) == 1 ) )
-            REQUIRE( query->GetTuples( 1 ).factors.size() == 1 );
-          if ( REQUIRE( query->SearchDoc( 2 ) == 2 ) )
-            REQUIRE( query->GetTuples( 2 ).factors.size() == 1 );
-          if ( REQUIRE( query->SearchDoc( 3 ) == 3 ) )
-            REQUIRE( query->GetTuples( 3 ).factors.size() == 1 );
+          if ( REQUIRE( query->SearchDoc( 1 ) == 1 )
+            && REQUIRE( (abstr = query->GetTuples( 1 )).size() == 1 ) )
+               REQUIRE( abstr.front().spread.IsTF() );
+          if ( REQUIRE( query->SearchDoc( 2 ) == 2 )
+            && REQUIRE( (abstr = query->GetTuples( 2 )).size() == 1 ) )
+               REQUIRE( abstr.front().spread.IsTF() );
+          if ( REQUIRE( query->SearchDoc( 3 ) == 3 )
+            && REQUIRE( (abstr = query->GetTuples( 3 )).size() == 1 ) )
+               REQUIRE( abstr.front().spread.IsTF() );
         }
       }
       SECTION( "* && query finds entities with both words" )
       {
-        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, mtc::zmap{
-          {  "&&", mtc::array_zval{ "городской", "фонарь" } } }, {} ) )
+        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, queries::ParseQuery( "городской && фонарь" ), {} ) )
           && REQUIRE( query != nullptr ) )
         {
-          if ( REQUIRE( query->SearchDoc( 1 ) == 1 ) )
-          {
-            auto  abstract = query->GetTuples( 1 );
-
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 2 );
-          }
+          if ( REQUIRE( query->SearchDoc( 1 ) == 1 )
+            && REQUIRE( (abstr = query->GetTuples( 1 )).size() == 1 ) )
+               REQUIRE( abstr.front().spread.IsTF() );
         }
       }
       SECTION( "* || query finds entities with any word" )
       {
-        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, mtc::zmap{
-          { "||", mtc::array_zval{ "городской", "фонарь" } } }, {} ) )
+        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, queries::ParseQuery( "городской || фонарь" ), {} ) )
           && REQUIRE( query != nullptr ) )
         {
           if ( REQUIRE( query->SearchDoc( 1 ) == 1 ) )
-          {
-            auto  abstract = query->GetTuples( 1 );
+            REQUIRE( query->GetTuples( 1 ).size() == 1 );
 
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 2U );
-          }
           if ( REQUIRE( query->SearchDoc( 2 ) == 2 ) )
-          {
-            auto  abstract = query->GetTuples( 2 );
+            REQUIRE( query->GetTuples( 2 ).size() == 1 );
 
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 1 );
-          }
           if ( REQUIRE( query->SearchDoc( 3 ) == 3 ) )
-          {
-            auto  abstract = query->GetTuples( 3 );
-
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 1 );
-          }
+            REQUIRE( query->GetTuples( 3 ).size() == 1 );
         }
       }
       SECTION( "* 'quote' query produces same result as strict '&&' query" )
       {
-        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, mtc::zmap{
-          { "quote", mtc::array_zval{ "старый", "фонарь" } } }, {} ) )
+        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, queries::ParseQuery( "\"старый фонарь\"" ), {} ) )
           && REQUIRE( query != nullptr ) )
         {
           if ( REQUIRE( query->SearchDoc( 1 ) == 1 ) )
-          {
-            auto  abstract = query->GetTuples( 1 );
+           REQUIRE( query->GetTuples( 1 ).size() == 1 );
 
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 2 );
-          }
           if ( REQUIRE( query->SearchDoc( 2 ) == 2 ) )
-          {
-            auto  abstract = query->GetTuples( 2 );
-
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 2 );
-          }
+           REQUIRE( query->GetTuples( 2 ).size() == 1 );
         }
       }
       SECTION( "* fuzzy query searches best entries using query quorum" )
       {
-        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, mtc::zmap{
-          { "fuzzy",
-            mtc::array_zval{ "городской", "фонарь" } } }, MakeStats( { { "городской", 0.7 }, { "фонарь", 0.05 } } ) ) )
+        if ( REQUIRE_NOTHROW( query = queries::BuildMiniQuery( xx, lp, queries::ParseQuery( "городской фонарь" ), MakeStats( { { "городской", 0.7 }, { "фонарь", 0.05 } } ) ) )
           && REQUIRE( query != nullptr ) )
         {
           if ( REQUIRE( query->SearchDoc( 1 ) == 1 ) )
-          {
-            auto  abstract = query->GetTuples( 1 );
-
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 2 );
-          }
+            REQUIRE( query->GetTuples( 1 ).size() == 1 );
           if ( REQUIRE( query->SearchDoc( 2 ) == 3 ) )
-          {
-            auto  abstract = query->GetTuples( 3 );
-
-            REQUIRE( abstract.dwMode == abstract.BM25 );
-            REQUIRE( abstract.factors.size() == 1 );
-          }
+            REQUIRE( query->GetTuples( 3 ).size() == 1 );
         }
       }
     }

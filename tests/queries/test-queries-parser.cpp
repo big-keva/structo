@@ -1,7 +1,21 @@
 # include "../../queries/parser.hpp"
 # include <mtc/test-it-easy.hpp>
+# include <mtc/json.h>
 
 using namespace structo;
+
+template <> inline
+std::string*  Serialize( std::string* out, const void* p, size_t l )
+{
+  return out->append( { (const char*)p, l } ), out;
+}
+
+auto  AsJson( const mtc::zval& zv ) -> std::string
+{
+  std::string out;
+
+  return std::move( *mtc::json::Print( &out, zv ) );
+}
 
 TestItEasy::RegisterFunc  test_parser( []()
 {
@@ -9,7 +23,7 @@ TestItEasy::RegisterFunc  test_parser( []()
   {
     SECTION( "simple word produces simple word" )
     {
-      REQUIRE( mtc::to_string( queries::ParseQuery( "a" ) ) == "a" );
+      REQUIRE( AsJson( queries::ParseQuery( "a" ) ) == R"({"word":{"term":0,"text":"a"}})" );
     }
     SECTION( "query parser is stable to multiple braces" )
     {
@@ -20,43 +34,33 @@ TestItEasy::RegisterFunc  test_parser( []()
     }
     SECTION( "it breaks sequences to subsequences with operators" )
     {
-      REQUIRE( mtc::to_string( queries::ParseQuery( "a && b & c" ) )
-        == mtc::to_string( mtc::zmap{
-          { "&&", mtc::array_zval{
-            "a", "b", "c" } } } ) );
+      REQUIRE( AsJson( queries::ParseQuery( "a && b & c" ) ) ==
+        R"({"&&":[{"word":{"term":0,"text":"a"}},{"word":{"term":1,"text":"b"}},{"word":{"term":2,"text":"c"}}]})" );
 
       SECTION( "operators priority is used" )
       {
-        REQUIRE( mtc::to_string( queries::ParseQuery( "a & b | c !d" ) )
-          == mtc::to_string( mtc::zmap{
-            { "!", mtc::array_zval{
-              mtc::zmap{ { "||", mtc::array_zval{
-                mtc::zmap{ { "&&", mtc::array_zval{ "a", "b" } } },
-                "c" } } },
-            "d" } } } ) );
+        REQUIRE( AsJson( queries::ParseQuery( "a & b | c !d" ) ) ==
+          R"({"!":[{"||":[{"&&":[{"word":{"term":0,"text":"a"}},{"word":{"term":1,"text":"b"}}]},{"word":{"term":2,"text":"c"}}]},{"word":{"term":3,"text":"d"}}]})" );
       }
     }
     SECTION( "sequences are treated as 'find nearest match'" )
     {
-      REQUIRE( mtc::to_string( queries::ParseQuery( "a b c" ) ) == mtc::to_string( mtc::zmap{
-        { "fuzzy", mtc::array_zval{ "a", "b", "c" } } } ) );
-      REQUIRE( mtc::to_string( queries::ParseQuery( "a (b & c) d" ) ) == mtc::to_string( mtc::zmap{
-        { "fuzzy", mtc::array_zval{
-          "a",
-          mtc::zmap{ { "&&", mtc::array_zval{ "b", "c" } } },
-          "d" } } } ) );
+      REQUIRE( AsJson( queries::ParseQuery( "a b c" ) ) ==
+        R"({"fuzzy":[{"word":{"term":0,"text":"a"}},{"word":{"term":1,"text":"b"}},{"word":{"term":2,"text":"c"}}]})" );
+      REQUIRE( AsJson( queries::ParseQuery( "a (b & c) d" ) ) ==
+        R"({"fuzzy":[{"word":{"term":0,"text":"a"}},{"&&":[{"word":{"term":1,"text":"b"}},{"word":{"term":2,"text":"c"}}]},{"word":{"term":3,"text":"d"}}]})" );
     }
     SECTION( "quoted phrases are treated as phrases" )
     {
       SECTION( "double quote means exact match" )
       {
-        REQUIRE( mtc::to_string( queries::ParseQuery( "\"a b\"" ) ) == mtc::to_string( mtc::zmap{
-          { "quote", mtc::array_zval{ "a", "b" } } } ) );
+        REQUIRE( AsJson( queries::ParseQuery( "\"a b\"" ) ) ==
+          R"({"quote":[{"word":{"term":0,"text":"a"}},{"word":{"term":0,"text":"b"}}]})" );
       }
       SECTION( "single quote means exact sequence" )
       {
-        REQUIRE( mtc::to_string( queries::ParseQuery( "'a b'" ) ) == mtc::to_string( mtc::zmap{
-          { "order", mtc::array_zval{ "a", "b" } } } ) );
+        REQUIRE( AsJson( queries::ParseQuery( "'a b'" ) ) ==
+          R"({"order":[{"word":{"term":0,"text":"a"}},{"word":{"term":0,"text":"b"}}]})" );
       }
     }
     SECTION( "functions add limitations" )
@@ -67,15 +71,10 @@ TestItEasy::RegisterFunc  test_parser( []()
       }
       SECTION( "context may be limited" )
       {
-        REQUIRE( mtc::to_string( queries::ParseQuery( "ctx(5, a b c)" ) ) == mtc::to_string( mtc::zmap{
-          { "limit", mtc::zmap{
-            { "context", 5 },
-            { "query", mtc::zmap{
-              { "fuzzy", mtc::array_zval{ "a", "b", "c" } } } } } } } ) );
-        REQUIRE( mtc::to_string( queries::ParseQuery( "ctx(5, a)" ) ) == mtc::to_string( mtc::zmap{
-          { "limit", mtc::zmap{
-            { "context", 5 },
-            { "query", "a" } } } } ) );
+        REQUIRE( AsJson( queries::ParseQuery( "ctx(5, a b c)" ) ) ==
+          R"({"limit":{"context":5,"query":{"fuzzy":[{"word":{"term":0,"text":"a"}},{"word":{"term":1,"text":"b"}},{"word":{"term":2,"text":"c"}}]}}})" );
+        REQUIRE( AsJson( queries::ParseQuery( "ctx(5, a)" ) ) ==
+          R"({"limit":{"context":5,"query":{"word":{"term":0,"text":"a"}}}})" );
 
         SECTION( "any value except unsigned integer causes exception" )
         {
@@ -89,38 +88,27 @@ TestItEasy::RegisterFunc  test_parser( []()
       }
       SECTION( "fields may be limited to value or set of values" )
       {
-        REQUIRE( mtc::to_string( queries::ParseQuery( "cover(title, a b)" ) ) == mtc::to_string( mtc::zmap{
-          { "cover", mtc::zmap{
-            { "field", "title" },
-            { "query", mtc::zmap{
-              { "fuzzy", mtc::array_charstr{ "a", "b" } } } } } } } ) );
-        REQUIRE( mtc::to_string( queries::ParseQuery( "match(title+body, a b)" ) ) == mtc::to_string( mtc::zmap{
-          { "match", mtc::zmap{
-            { "field", mtc::array_charstr{ "body", "title" } },
-            { "query", mtc::zmap{
-              { "fuzzy", mtc::array_charstr{ "a", "b" } } } } } } } ) );
+        REQUIRE( AsJson( queries::ParseQuery( "cover(title, a b)" ) ) ==
+          R"({"cover":{"field":"title","query":{"fuzzy":[{"word":{"term":0,"text":"a"}},{"word":{"term":1,"text":"b"}}]}}})" );
+        REQUIRE( AsJson( queries::ParseQuery( "match(title+body, a b)" ) ) ==
+          R"({"match":{"field":["body","title"],"query":{"fuzzy":[{"word":{"term":0,"text":"a"}},{"word":{"term":1,"text":"b"}}]}}})" );
       }
     }
     SECTION( "wildcard operations" )
     {
       SECTION( "* and ? are treated as wildcards" )
       {
-        REQUIRE( mtc::to_string( queries::ParseQuery( "a*" ) ) == mtc::to_string( mtc::zmap{
-          { "wildcard", "a*" } } ) );
-        REQUIRE( mtc::to_string( queries::ParseQuery( "a* ?*b" ) ) == mtc::to_string( mtc::zmap{
-          { "fuzzy", mtc::array_zmap{
-            { { "wildcard", "a*" } },
-            { { "wildcard", "?*b" } } } } } ) );
+        REQUIRE( AsJson( queries::ParseQuery( "a*" ) ) ==
+          R"({"wildcard":{"term":0,"text":"a*"}})" );
+        REQUIRE( AsJson( queries::ParseQuery( "a* ?*b" ) ) ==
+          R"({"fuzzy":[{"wildcard":{"term":0,"text":"a*"}},{"wildcard":{"term":1,"text":"?*b"}}]})" );
       }
       SECTION( "* and ? escaped by \\ are treated as regular characters" )
       {
-        REQUIRE( mtc::to_string( queries::ParseQuery( "a\\*" ) ) == mtc::to_string( mtc::zmap{
-          { "fuzzy", mtc::array_charstr{ "a", "*" } } } ) );
-        REQUIRE( mtc::to_string( queries::ParseQuery( "a* \\?*b" ) ) == mtc::to_string( mtc::zmap{
-          { "fuzzy", mtc::array_zval{
-            mtc::zmap{ { "wildcard", "a*" } },
-            "\?",
-            mtc::zmap{ { "wildcard", "*b" } } } } } ) );
+        REQUIRE( AsJson( queries::ParseQuery( "a\\*" ) ) ==
+          R"({"fuzzy":[{"word":{"term":0,"text":"a"}},{"word":{"term":1,"text":"*"}}]})" );
+        REQUIRE( AsJson( queries::ParseQuery( "a* \\?*b" ) ) ==
+          R"({"fuzzy":[{"wildcard":{"term":0,"text":"a*"}},{"word":{"term":1,"text":"?"}},{"wildcard":{"term":2,"text":"*b"}}]})" );
       }
     }
   }

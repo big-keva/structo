@@ -108,13 +108,21 @@ TestItEasy::RegisterFunc  test_quote( []()
     auto  Quoter = [&]( const queries::Abstract& quotes = {} ) -> DeliriX::Text
       {
         auto  output = DeliriX::Text();
-          quoter.Structured()( &output, packed.first, packed.second, quotes );
+        auto  ximage = structo::context::imaging::Unpack( packed.first );
+        auto  xmkups = structo::context::formats::Unpack( packed.second );
+
+        quoter.Structured()( &output, ximage.GetTokens(), xmkups, quotes );
+
         return output;
       };
     auto  Source = [&]( const queries::Abstract& quotes = {} ) -> DeliriX::Text
       {
         auto  output = DeliriX::Text();
-          quoter.TextSource()( &output, packed.first, packed.second, quotes );
+        auto  ximage = structo::context::imaging::Unpack( packed.first );
+        auto  xmkups = structo::context::formats::Unpack( packed.second );
+
+        quoter.TextSource()( &output, ximage.GetTokens(), xmkups, quotes );
+
         return output;
       };
 
@@ -194,7 +202,9 @@ TestItEasy::RegisterFunc  test_quote( []()
           fd_man.tags[2].options |= FieldOptions::ofEnforceQuote;
 
           quoted = Quoter( quotes );
+
 //            .SetLabels( "<span id=%u>", "</span>" )
+//          quoted.Serialize( DeliriX::dump_as::Json( DeliriX::dump_as::MakeOutput( stdout ) ) );
 
           if ( !REQUIRE( quoted.GetBlocks().size() == 4 )
             || !REQUIRE( UTF8( quoted.GetBlocks()[0] ) == "9762" )
@@ -236,13 +246,6 @@ TestItEasy::RegisterFunc  test_quote( []()
             quoted.Serialize( DeliriX::dump_as::Json( DeliriX::dump_as::MakeOutput( stdout ) ) );
           }
         }
-      }
-
-      SECTION( "with non-quote abstract it creates start document snapshot" )
-      {
-        quoted = Quoter( {} );
-
-        quoted.Serialize( DeliriX::dump_as::Json( DeliriX::dump_as::MakeOutput( stdout ) ) );
       }
     }
   }
