@@ -1,4 +1,5 @@
 # include "index-layers.hpp"
+# include "chain-entities.hpp"
 # include "override-entities.hpp"
 
 namespace structo {
@@ -71,7 +72,7 @@ namespace indexer {
 
   auto  IndexLayers::getKeyBlock( const std::string_view& key, const mtc::Iface* pix ) const -> mtc::api<IContentsIndex::IEntities>
   {
-    mtc::api<EntitiesChain>  entities;
+    mtc::api<ChainEntities>  entities;
 
     for ( auto& next: layers )
     {
@@ -80,9 +81,9 @@ namespace indexer {
       if ( pblock != nullptr )
       {
         if ( entities == nullptr )
-          entities = new EntitiesChain( pix );
+          entities = new ChainEntities( pix );
 
-        entities->AddBlock( { next.uLower, next.uUpper, pblock }, EntitiesChain::to_tail );
+        entities->AddBlock( { next.uLower, next.uUpper, pblock }, ChainEntities::to_tail );
       }
     }
 
@@ -182,80 +183,6 @@ namespace indexer {
   {
     return uLower > 1 ? Override::Entity( entity ).Index(
       entity->GetIndex() + uLower - 1 ) : entity;
-  }
-
-  // EntitiesChain implementation
-
-  EntitiesChain::EntitiesChain( const Iface* pix ):
-    holder( pix ), pblock( blocks.begin() )
-  {
-  }
-
-  void  EntitiesChain::AddBlock( const BlockEntry& block, const to_head_t& )
-  {
-    if ( blocks.empty() )
-      bktype = block.entSet->Type();
-
-    blocks.insert( blocks.begin(), block );
-    pblock = blocks.begin();
-    ncount += block.entSet->Size();
-  }
-
-  void  EntitiesChain::AddBlock( const BlockEntry& block, const to_tail_t& )
-  {
-    if ( blocks.empty() )
-      bktype = block.entSet->Type();
-
-    blocks.emplace_back( block );
-      pblock = blocks.begin();
-      ncount += block.entSet->Size();
-  }
-
-  auto  EntitiesChain::Find( uint32_t ix ) -> Reference
-  {
-    for ( auto  getRef = Reference(); pblock != blocks.end(); ++pblock )
-    {
-      if ( ix < pblock->uLower )
-        ix = pblock->uLower;
-
-      while ( pblock != blocks.end() && pblock->uUpper < ix )
-        ++pblock;
-
-      if ( pblock == blocks.end() )
-        break;
-
-      if ( (getRef = pblock->entSet->Find( ix - pblock->uLower + 1 )).uEntity != (uint32_t)-1 )
-        return getRef.uEntity += pblock->uLower - 1, getRef;
-    }
-    return { uint32_t(-1), {} };
-  }
-
-  auto  EntitiesChain::Last() const -> uint32_t
-  {
-    return blocks.size() != 0 ? blocks.back().uLower + blocks.back().entSet->Last() : 0;
-  }
-
-  auto  EntitiesChain::Copy( const Bounds& bounds ) const -> mtc::api<IEntities>
-  {
-    auto  newent = mtc::api( new EntitiesChain( holder ) );
-
-    newent->bktype = bktype;
-
-  // add blocks with non-empty Entities after copying
-    for ( auto& block: blocks )
-      if ( block.uLower <= bounds.uUpper
-        && block.uUpper >= bounds.uLower )
-      {
-        auto  blcopy = BlockEntry{
-          block.uLower,
-          block.uUpper,
-          block.entSet->Copy( { bounds.uLower - block.uLower + 1, bounds.uUpper - block.uLower + 1 } ) };
-
-        if ( blcopy.entSet != nullptr )
-          newent->AddBlock( blcopy, to_tail );
-    }
-
-    return newent->blocks.size() != 0 ? newent.ptr() : nullptr;
   }
 
   // IndexLayers::ContentsList implementation
