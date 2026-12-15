@@ -8,7 +8,7 @@
 # include "commit-contents.hpp"
 # include "merger-contents.hpp"
 # include "object-holders.hpp"
-# include "index-layers.hpp"
+# include "chain-entities.hpp"
 # include <mtc/recursive_shared_mutex.hpp>
 # include <shared_mutex>
 # include <cmath>
@@ -114,7 +114,7 @@ namespace layered {
   protected:
     mtc::api<IStorage>        istore;
     dynamic::Settings         dynSet;
-    bool                      rdOnly = false;
+    bool                      rdOnly = true;
 
     volatile bool             canRun = true;    // the continue flag
 
@@ -463,12 +463,12 @@ namespace layered {
 
   auto  ContentsIndex::GetKeyBlock( const std::string_view& key ) const -> mtc::api<IEntities>
   {
-    auto  entities = mtc::api( new EntitiesChain( this ) );
+    auto  entities = mtc::api( new ChainEntities( this ) );
 
     // fill blocks to the entities holder
     for ( auto layer = layers.load(); layer != nullptr; layer = layer->pChain.load() )
       if ( auto block = layer->pIndex->GetKeyBlock( key ); block != nullptr )
-        entities->AddBlock( { layer->uLower, layer->uUpper, block }, EntitiesChain::to_head );
+        entities->AddBlock( { layer->uLower, layer->uUpper, block }, ChainEntities::to_head );
 
     // check if blocks layers has only one block
     return entities->Size() != 0 ? entities.ptr() : nullptr;
