@@ -184,7 +184,7 @@ namespace enquote {
     if ( !quotes.empty() )
     {
       unsigned  lBound = 0;
-      unsigned  uBound = xwords.size();
+      unsigned  uBound = xwords.size() - 1;
 
       getBounds( limits, lBound, uBound, *loadField( "" ),
         markup.begin(), quotes.begin() );
@@ -214,7 +214,7 @@ namespace enquote {
     while ( lBound < hBound )
     {
       auto  uBound = format != markup.end() && format->uLower >= lBound ?
-        std::min( format->uLower, hBound ) : hBound;
+        std::min( format->uLower - 1, hBound ) : hBound;
 
       // для безусловно цитируемых зацитировать или пропустить возможный интервал
     // собственно bounds до очередного вложенного формата
