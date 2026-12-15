@@ -177,7 +177,7 @@ namespace dynamic {
   // ContentsIndex implementation
 
   ContentsIndex::ContentsIndex( uint32_t maxEntities, uint64_t maxAllocate, mtc::api<IStorage::IIndexStore> storageSink  ):
-    memLimit( maxAllocate ),
+    memLimit( std::max( maxAllocate, uint64_t(memArena.allocation_unit_size) ) ),
     pStorage( storageSink ),
     entities( *memArena.Create<EntTable>( maxEntities, this, pStorage != nullptr ? pStorage->Packages() : nullptr ) ),
     contents( *memArena.Create<Contents>() ),
