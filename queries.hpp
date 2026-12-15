@@ -45,6 +45,14 @@ namespace queries {
     auto    back() const -> const HitRange&  {  return pend[-1];  }
     auto    front() const -> const HitRange&  {  return *pbeg;  }
 
+    auto    at( size_t pos ) const -> const HitRange&
+    {
+      if ( pbeg + pos >= pend )
+        throw std::range_error( "index out of range" );
+      return pbeg[pos];
+    }
+    auto    operator[]( size_t pos ) const -> const HitRange& {  return pbeg[pos];  }
+
     const HitRange*  pbeg = nullptr;
     const HitRange*  pend = nullptr;
 
