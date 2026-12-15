@@ -1,6 +1,6 @@
 # include "../../queries/builder.hpp"
+# include "../../context/processor.hpp"
 # include "query-tools.hpp"
-# include "context/processor.hpp"
 # include <mtc/bitset.h>
 
 namespace structo {
@@ -8,7 +8,6 @@ namespace queries {
 
   using IEntities = IContentsIndex::IEntities;
   using Reference = IEntities::Reference;
-  using BM25Term  = Abstract::BmFactor;
 
  /*
   * MiniQueryBase обеспечивает синхронное продвижение по форматам вместе с координатами
@@ -16,38 +15,25 @@ namespace queries {
   */
   struct MiniQueryBase: IQuery
   {
-    uint32_t            entityId = 0;                       // the found entity
-    mtc::api<IEntities> docStats;                           // formats and lengths
-    Abstract            abstract = {};
+    using HitRange = Abstract::HitRange;
+
+    uint32_t  entityId = 0;                       // the found entity
+    Abstract  abstract = {};
+    HitRange  hitRange;
 
     class uninitialized_exception: public std::runtime_error
       {  using runtime_error::runtime_error;  };
 
-    MiniQueryBase( mtc::api<IEntities> );
+    MiniQueryBase();
     MiniQueryBase( const MiniQueryBase& ) = delete;
     MiniQueryBase( const MiniQueryBase&, const Bounds& );
 
-    auto  SetAbstract( const BM25Term* beg, const BM25Term* end ) -> Abstract&
-    {
-      return (abstract = { end != beg ? Abstract::BM25 : Abstract::None, 0U, {} })
-        .factors = { beg, end }, abstract;
-    }
+  // public overridables
     auto  Duplicate( const Bounds& bounds ) -> mtc::api<IQuery> override
-    {
-      return BuildCopy( bounds ).ptr();
-    }
+      {  return BuildCopy( bounds ).ptr();  }
     auto  GetTuples( uint32_t udocid ) -> const Abstract& override
-    {
-      if ( (abstract = GetChunks( udocid )).dwMode != Abstract::None )
-      {
-        auto  enstat = docStats->Find( udocid );
-
-        if ( enstat.uEntity == udocid ) ::FetchFrom( enstat.details.data(), abstract.docSize );
-          else return abstract = {};
-      }
-      return abstract;
-    }
-    // local overridables
+      {  return GetChunks( udocid );  }
+  // local overridables
     virtual auto  BuildCopy( const Bounds& ) -> mtc::api<MiniQueryBase> = 0;
     virtual auto  GetChunks( uint32_t ) -> Abstract& = 0;
   };
@@ -61,7 +47,7 @@ namespace queries {
     MiniQueryTerm( const MiniQueryTerm&, const Bounds& );
 
   public:
-    MiniQueryTerm( mtc::api<IEntities>, mtc::api<IEntities>, double );
+    MiniQueryTerm( mtc::api<IEntities>, double );
 
   // overridables
     auto  BuildCopy( const Bounds& ) -> mtc::api<MiniQueryBase> override;
@@ -75,7 +61,6 @@ namespace queries {
     mtc::api<IEntities> entBlock;
     const unsigned      datatype;
     Reference           docRefer;
-    Abstract::BmFactor  bm25Term;
 
   };
 
@@ -105,7 +90,7 @@ namespace queries {
     MiniMultiTerm( const MiniMultiTerm&, const Bounds& );
 
   public: // construction
-    MiniMultiTerm( mtc::api<IEntities>, std::vector<std::pair<mtc::api<IEntities>, double>>& );
+    MiniMultiTerm( std::vector<std::pair<mtc::api<IEntities>, double>>& );
 
     // IQuery overridables
 
@@ -118,7 +103,6 @@ namespace queries {
 
   protected:
     std::vector<KeyBlock> blockSet;
-    BM25Term              bm25term;
 
   };
 
@@ -151,14 +135,14 @@ namespace queries {
       }
       auto  GetChunks( uint32_t id ) -> Abstract&
       {
-        return abstract.dwMode == abstract.None && docFound == id ?
-          abstract = subQuery->GetChunks( id ) : abstract;
+        if ( abstract.empty() && docFound == id )
+          abstract = subQuery->GetChunks( id );
+        return abstract;
       }
     };
 
   protected:
     std::vector<SubQuery> querySet;
-    BM25Term              termList[0x200];
 
   };
 
@@ -184,11 +168,11 @@ namespace queries {
     using MiniQueryArgs::MiniQueryArgs;
 
   public:
-    // construction
-    MiniQueryFuzzy( mtc::api<IEntities> dsr, double quo );
+  // construction
+    MiniQueryFuzzy( double quo, double ttl );
     MiniQueryFuzzy( const MiniQueryFuzzy& );
 
-    // overridables
+  // overridables
     auto  BuildCopy( const Bounds& ) -> mtc::api<MiniQueryBase> override;
     auto  GetChunks( uint32_t ) -> Abstract& override;
     auto  LastIndex() -> uint32_t override;
@@ -198,6 +182,7 @@ namespace queries {
 
   protected:
     double  quorum;
+    double  qtotal;
 
   };
 
@@ -222,32 +207,30 @@ namespace queries {
 
   // MiniQueryBase implementation
 
-  MiniQueryBase::MiniQueryBase( mtc::api<IEntities> docStatsBlock ):
-    docStats( docStatsBlock )
-  {
-  }
+  MiniQueryBase::MiniQueryBase():
+    hitRange{
+      /* limits = */ { unsigned(-1), unsigned(-1) },
+      /* weight = */ 0.0,
+      /* spread = */ { &hitRange.hplace, 1 + &hitRange.hplace },
+      /* hplace = */ { unsigned(-1), 0 } }
+  {}
 
-  MiniQueryBase::MiniQueryBase( const MiniQueryBase& source, const Bounds& bounds ):
-    docStats( source.docStats->Copy( bounds ) )
-  {
-  }
+  MiniQueryBase::MiniQueryBase( const MiniQueryBase& rb, const Bounds& ):
+    hitRange( rb.hitRange )
+  {}
 
   // MiniQueryTerm implementation
 
-  MiniQueryTerm::MiniQueryTerm( const MiniQueryTerm& rt, const Bounds& bounds ):
-    MiniQueryBase( rt, bounds ),
-      entBlock( rt.entBlock->Copy( bounds ) ),
-      datatype( rt.datatype ),
-      bm25Term( rt.bm25Term )
-  {
-  }
+  MiniQueryTerm::MiniQueryTerm( const MiniQueryTerm& rt, const Bounds& bounds ): MiniQueryBase( rt, bounds ),
+    entBlock( rt.entBlock->Copy( bounds ) ),
+    datatype( rt.datatype )
+  {}
 
-  MiniQueryTerm::MiniQueryTerm( mtc::api<IEntities> dsr, mtc::api<IEntities> blk, double idf ):
-    MiniQueryBase( dsr ),
-      entBlock( blk ),
-      datatype( blk->Type() ),
-      bm25Term{ 0, idf, 0, 1 }
+  MiniQueryTerm::MiniQueryTerm( mtc::api<IEntities> blk, double idf ): MiniQueryBase(),
+    entBlock( blk ),
+    datatype( blk->Type() )
   {
+    hitRange.weight = idf;
   }
 
   auto  MiniQueryTerm::BuildCopy( const Bounds& bounds ) -> mtc::api<MiniQueryBase>
@@ -264,8 +247,8 @@ namespace queries {
   */
   auto  MiniQueryTerm::GetChunks( uint32_t tofind ) -> Abstract&
   {
-    if ( docRefer.uEntity == tofind && abstract.dwMode == Abstract::None )
-      SetAbstract( &bm25Term, 1 + &bm25Term );
+    if ( docRefer.uEntity == tofind && abstract.empty() )
+      abstract = { &hitRange, 1 + &hitRange };
     return abstract;
   }
 
@@ -290,8 +273,7 @@ namespace queries {
 
   // MiniMultiTerm implementation
 
-  MiniMultiTerm::MiniMultiTerm( const MiniMultiTerm& multi, const Bounds& bounds ):
-    MiniQueryBase( multi, bounds )
+  MiniMultiTerm::MiniMultiTerm( const MiniMultiTerm& multi, const Bounds& bounds ): MiniQueryBase( multi, bounds )
   {
     for ( auto& next: multi.blockSet )
     {
@@ -304,8 +286,7 @@ namespace queries {
       throw uninitialized_exception( "MiniMultiTerm::blockSet is empty @" __FILE__ LINE_STRING );
   }
 
-  MiniMultiTerm::MiniMultiTerm( mtc::api<IEntities> dsr, std::vector<std::pair<mtc::api<IEntities>, double>>& terms ):
-    MiniQueryBase( dsr )
+  MiniMultiTerm::MiniMultiTerm( std::vector<std::pair<mtc::api<IEntities>, double>>& terms ): MiniQueryBase()
   {
     for ( auto& next: terms )
       blockSet.emplace_back( next.first, next.second );
@@ -321,15 +302,16 @@ namespace queries {
 
   auto  MiniMultiTerm::GetChunks( uint32_t getdoc ) -> Abstract&
   {
-    if ( getdoc == entityId && abstract.dwMode == Abstract::None )
+    if ( abstract.empty() && getdoc == entityId )
     {
-      bm25term = { 0, 0.0, 0, 1 };
+      hitRange.weight = 0.0;
 
       for ( auto& next: blockSet )
         if ( next.docRefer.uEntity == getdoc )
-          bm25term.dblIDF = std::max( bm25term.dblIDF, next.idfValue );
+          hitRange.weight = std::max( hitRange.weight, next.idfValue );
 
-      return SetAbstract( &bm25term, 1 + &bm25term );
+      if ( hitRange.weight > 0 )  abstract = { &hitRange, 1 + &hitRange };
+        else abstract = {};
     }
     return abstract;
   }
@@ -458,30 +440,25 @@ namespace queries {
   */
   auto  MiniQueryAll::GetChunks( uint32_t udocid ) -> Abstract&
   {
-    if ( abstract.dwMode == abstract.None )
+    if ( abstract.empty() )
     {
-      auto  idfptr = termList;
+      hitRange.weight = 1.0;
 
       for ( auto& next: querySet )
-        if ( next.GetChunks( udocid ).factors.size() != 0 )
-        {
-          while ( next.abstract.factors.pbeg != next.abstract.factors.pend && idfptr != std::end(termList) )
-            *idfptr++ = *next.abstract.factors.pbeg++;
-        }
-          else
-        return abstract = {};
+        if ( next.GetChunks( udocid ).size() != 0 ) hitRange.weight = std::min( hitRange.weight, next.keyRange );
+          else return abstract = {};
 
-      return SetAbstract( termList, idfptr );
+      abstract = { &hitRange, 1 + &hitRange };
     }
     return abstract;
   }
 
   // MiniQueryFuzzy implementation
 
-  MiniQueryFuzzy::MiniQueryFuzzy( mtc::api<IEntities> docStats, double flQuorum ):
-    MiniQueryArgs( docStats ), quorum( flQuorum )
-  {
-  }
+  MiniQueryFuzzy::MiniQueryFuzzy( double quo, double ttl ): MiniQueryArgs(),
+    quorum( quo ),
+    qtotal( ttl )
+  {}
 
   auto  MiniQueryFuzzy::BuildCopy( const Bounds& bounds) -> mtc::api<MiniQueryBase>
   {
@@ -493,19 +470,33 @@ namespace queries {
 
   auto  MiniQueryFuzzy::GetChunks( uint32_t udocid ) -> Abstract&
   {
-    if ( abstract.dwMode == abstract.None )
+    if ( abstract.empty() )
     {
-      auto  idfptr = termList;
-      auto  crange = 0.0;
+      auto  loaded = size_t(0);
+      auto  quo_fl = double(0);
+      auto  lambda = double(0);
+      auto  qUpper = unsigned(0);   // верхний предел для кворумных элементов
 
-      for ( auto& next: querySet )
-        if ( next.GetChunks( udocid ).factors.size() != 0 )
+    // для начала загрузить потенциально дающие кворум подзапросы, чтобы избежать
+    // распаковки потенциально ненужных
+      for ( ; loaded != querySet.size() && quo_fl < quorum; ++loaded )
+        if ( !querySet[loaded].GetChunks( udocid ).empty() )
         {
-          while ( next.abstract.factors.pbeg != next.abstract.factors.pend && idfptr != std::end(termList) )
-            crange += (*idfptr++ = *next.abstract.factors.pbeg++).dblIDF;
+          if ( querySet[loaded].abstract.front().limits.uMin == unsigned(-1) )
+            lambda += (querySet[loaded].abstract.pbeg++)->weight;
+
+          if ( auto uMax = querySet[loaded].abstract.back().limits.uMax; uMax != (unsigned)-1 )
+            qUpper = std::max( qUpper, uMax + 100 );
+
+          quo_fl += querySet[loaded].keyRange;
         }
 
-      return crange >= quorum ? SetAbstract( termList, idfptr ) : abstract = {};
+    // check if has statistical quorum
+      if ( quo_fl >= quorum && lambda > 0.0 )
+      {
+        hitRange.weight = lambda * quo_fl / qtotal;
+        abstract = { &hitRange, 1 + &hitRange };
+      }
     }
     return abstract;
   }
@@ -569,18 +560,16 @@ namespace queries {
 
   auto  MiniQueryAny::GetChunks( uint32_t udocid ) -> Abstract&
   {
-    if ( abstract.dwMode == abstract.None )
+    if ( abstract.empty() )
     {
-      auto  idfout = termList;
+      hitRange.weight = 0.0;
 
-      for ( auto term = querySet.begin(); term != querySet.end() && idfout < std::end(termList); ++term )
-        if ( term->GetChunks( udocid ).factors.size() != 0 )
-        {
-          for ( auto beg = term->abstract.factors.pbeg; beg < term->abstract.factors.pend && idfout < std::end( termList ); )
-            *idfout++ = *beg++;
-        }
+      for ( auto& next: querySet )
+        if ( next.GetChunks( udocid ).size() != 0 )
+          hitRange.weight = std::max( hitRange.weight, next.keyRange );
 
-      return SetAbstract( termList, idfout );
+      if ( hitRange.weight > 0 )
+        abstract = { &hitRange, 1 + &hitRange };
     }
     return abstract;
   }
@@ -644,8 +633,8 @@ namespace queries {
 
   template <bool Forced, class Output>
     auto  CreateArgs( mtc::api<Output>, const mtc::array_zval& ) const -> SubQuery;
-    auto  CreateWord( const mtc::widestr& ) const -> SubQuery;
-    auto  AsWildcard( const mtc::widestr& ) const -> SubQuery;
+    auto  CreateWord( const mtc::zmap& ) const -> SubQuery;
+    auto  AsWildcard( const mtc::zmap& ) const -> SubQuery;
     auto  GetTermIdf( const mtc::widestr& ) const -> double;
     auto  GetTermIdf( const context::Key& ) const -> double;
   };
@@ -655,13 +644,13 @@ namespace queries {
     auto  op = GetOperator( query );
 
     if ( op == "word" )
-      return CreateWord( op.GetString() );
+      return CreateWord( op.GetStruct() );
     if ( op == "wildcard" )
-      return AsWildcard( op.GetString() );
+      return AsWildcard( op.GetStruct() );
     if ( op == "&&" || op == "quote" || op == "order" )
-      return CreateArgs<true> ( mtc::api( new MiniQueryAll( mkups ) ), op.GetVector() );
+      return CreateArgs<true> ( mtc::api( new MiniQueryAll() ), op.GetVector() );
     if ( op == "||" )
-      return CreateArgs<false>( mtc::api( new MiniQueryAny( mkups ) ), op.GetVector() );
+      return CreateArgs<false>( mtc::api( new MiniQueryAny() ), op.GetVector() );
     if ( op == "fuzzy" )
     {
       auto  subset = std::vector<SubQuery>{};
@@ -678,7 +667,7 @@ namespace queries {
         }
 
     // create and fill the query
-      pquery = new MiniQueryFuzzy( mkups, 0.7 * quorum );
+      pquery = new MiniQueryFuzzy( 0.7 * quorum, quorum );
 
       for ( auto& next: subset )
         pquery->AddQueryNode( next.query, next.range );
@@ -741,11 +730,12 @@ namespace queries {
     return { to.ptr(), fWeight };
   }
 
-  auto  MiniBuilder::CreateWord( const mtc::widestr& str ) const -> SubQuery
+  auto  MiniBuilder::CreateWord( const mtc::zmap& word ) const -> SubQuery
   {
-    auto  lexemes = lproc.Lemmatize( str );
+    auto  wordstr = GetWordText( word );
+    auto  lexemes = lproc.Lemmatize( wordstr );
     auto  ablocks = std::vector<std::pair<mtc::api<IEntities>, double>>();
-    auto  fWeight = GetTermIdf( str );
+    auto  fWeight = GetTermIdf( wordstr );
     auto  pkblock = mtc::api<IEntities>();
 
   // check for statistics is present
@@ -762,41 +752,46 @@ namespace queries {
       return { nullptr, 0.0 };
 
     if ( ablocks.size() == 1 )
-      return { new MiniQueryTerm( mkups, ablocks.front().first, fWeight ), fWeight };
+      return { new MiniQueryTerm( ablocks.front().first, fWeight ), fWeight };
 
-    return { new MiniMultiTerm( mkups, ablocks ), fWeight };
+    return { new MiniMultiTerm( ablocks ), fWeight };
   }
 
-  auto  MiniBuilder::AsWildcard( const mtc::widestr& str ) const -> SubQuery
+  auto  MiniBuilder::AsWildcard( const mtc::zmap& wild ) const -> SubQuery
   {
-    auto  lexemes = lproc.Lemmatize( str, context::Processor::as_wildcard );
+    auto  wildStr = GetWordText( wild );
+    auto  lexemes = lproc.Lemmatize( wildStr, context::Processor::as_wildcard );
     auto  ablocks = std::vector<std::pair<mtc::api<IEntities>, double>>();
-    auto  fWeight = GetTermIdf( widechar('{') + str + widechar('}') );
+    auto  fWeight = GetTermIdf( widechar('{') + wildStr + widechar('}') );
     auto  pkblock = mtc::api<IEntities>();
-    auto  wildKey = context::Key( 0xff, str );
+    auto  wildKey = context::Key( 0xff, codepages::strtolower( wildStr ) );
     auto  keyList = index->ListContents( { wildKey.data(), wildKey.size() } );
 
     // check for statistics is present
-    if ( fWeight <= 0.0 )
+    if ( fWeight <= 0.01 )    // check if placeholder
       return { nullptr, 0.0 };
 
-    // enrich lexemes with index terms
-    for ( auto next = keyList->Curr(); next.size() != 0; next = keyList->Next() )
-      lexemes.emplace_back( next ).GetForms().set( 0xff );
-
-    // request terms for the word
+    // create cooblocks
     for ( auto& next: lexemes )
       if ( (pkblock = index->GetKeyBlock( { next.data(), next.size() } )) != nullptr )
         ablocks.emplace_back( pkblock, GetTermIdf( next ) );
+
+    // enrich lexemes with index terms
+    if ( keyList != nullptr )
+    {
+      for ( auto next = keyList->Curr(); next.size() != 0; next = keyList->Next() )
+        if ( (pkblock = index->GetKeyBlock( next )) != nullptr )
+          ablocks.emplace_back( pkblock, GetTermIdf( next ) );
+    }
 
     // if nothing found, return nullptr
     if ( ablocks.size() == 0 )
       return { nullptr, 0.0 };
 
     if ( ablocks.size() == 1 )
-      return { new MiniQueryTerm( mkups, ablocks.front().first, fWeight ), fWeight };
+      return { new MiniQueryTerm( ablocks.front().first, fWeight ), fWeight };
 
-    return { new MiniMultiTerm( mkups, ablocks ), fWeight };
+    return { new MiniMultiTerm( ablocks ), fWeight };
   }
 
   auto  MiniBuilder::GetTermIdf( const mtc::widestr& str ) const -> double
