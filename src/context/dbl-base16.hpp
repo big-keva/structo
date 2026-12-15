@@ -39,7 +39,7 @@ namespace context {
     auto put_mantis( int xpower, int mantis ) -> negative_flush&
     {
       if ( xpower >= 0 ) this->store( 0x3 - ((xpower >> 4) & 0x3), 0xf - (xpower & 0x0f) );
-        else this->store( 0x4 | (-xpower >> 4) & 0x03, (-xpower) & 0x0f );
+        else this->store( 0x4 | ((-xpower >> 4) & 0x03), (-xpower) & 0x0f );
       return put_nibble( mantis );
     }
     auto put_nibble( unsigned u ) -> negative_flush&
@@ -59,7 +59,7 @@ namespace context {
     auto put_mantis( int xpower, int mantis ) -> positive_flush&
     {
       if ( xpower >= 0 ) this->store( 0x8 | (mantis != 0 ? 0x4 : 0) | ((xpower >> 4) & 0x3), xpower & 0x0f );
-        else this->store( 0x8 | (0x3 - ((-xpower >> 4) & 0x3)), (0xf - (-xpower) & 0x0f) );
+        else this->store( 0x8 | (0x3 - ((-xpower >> 4) & 0x3)), (0xf - ((-xpower) & 0x0f)) );
 
       return this->store( mantis ), *this;
     }
@@ -89,9 +89,15 @@ namespace context {
 
   // отсеять 0.0
   // выделить целую часть и степень
-    if ( value >= 1.0 ) while ( divide >= 16.0 ) { mantis = (divide /= 16.0); ++xpower; }
+    if ( value >= 1.0 )
+    {
+      while ( divide >= 16.0 ) { mantis = (divide /= 16.0); ++xpower; }
+    }
       else
-    if ( value != 0.0 ) while ( divide < 1.0 ) { mantis = (divide *= 16.0); --xpower; }
+    if ( value < 0 || value > 0 )
+    {
+      while ( divide < 1.0 ) { mantis = (divide *= 16.0); --xpower; }
+    }
       else
     return flush.put_mantis( 0, 0 );
 
@@ -102,7 +108,7 @@ namespace context {
       auto  dleast = fmod( value, mantis * pow( 16, xpower ) );
       auto  dpower = pow( 16, xpower - 1 );
 
-      for ( ; dleast != 0.0; dpower /= 16.0 )
+      for ( ; dleast < 0 || dleast > 0; dpower /= 16.0 )
       {
         auto  ndigit = (int)(dleast / dpower);
 
