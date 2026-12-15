@@ -53,6 +53,7 @@ add_library(structo
 
   src/enquote/quotations.cpp
 
+  src/indexer/chain-entities.cpp
   src/indexer/commit-contents.cpp
   src/indexer/contents-index-merger.cpp
   src/indexer/contents-list.cpp
@@ -74,6 +75,7 @@ add_library(structo
 
   src/queries/queries-base.cpp
   src/queries/queries-rich.cpp
+  src/queries/queries-mini.cpp
 
   src/storage/posix-fs-output.cpp
   src/storage/posix-fs-serial.cpp
