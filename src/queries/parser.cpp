@@ -291,7 +291,11 @@ template <class T>
         bool  forced = *ptrtop++ == '"';
 
         for ( --ptrend; ptrtop != ptrend; ++ptrtop )
-          subset.emplace_back( mtc::widestr( ptrtop->pwsstr, ptrtop->length ) );
+        {
+          subset.emplace_back( mtc::zmap{ { "word", mtc::zmap{
+            { "text", mtc::widestr( ptrtop->pwsstr, ptrtop->length ) },
+            { "term", pArgId != nullptr ? *pArgId++ : 0 } } } } );
+        }
 
         return mtc::zmap{
           { forced ? "quote" : "order", std::move( subset ) } };
