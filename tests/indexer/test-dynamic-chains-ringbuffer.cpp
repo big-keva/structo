@@ -64,10 +64,10 @@ TestItEasy::RegisterFunc  dynamic_chains_queue( []()
             ringBuffer.Put( (void*)2 );
             ringBuffer.Put( (void*)3 );
             ringBuffer.Put( (void*)4 );
+            ringBuffer.Put( (void*)5 );
           }
           SECTION( "...and unlocked by parallel thread after time" )
           {
-            REQUIRE( ringBuffer.Get( localValue ) );
             REQUIRE( std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::steady_clock::now() - startTimer ).count() >= 500 );
 

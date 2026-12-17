@@ -1,12 +1,24 @@
 # include "../storage/posix-fs.hpp"
+# include "../indexer/static-contents.hpp"
 # include <cstdio>
-# include <indexer/layered-contents.hpp>
-#include <indexer/static-contents.hpp>
+
+auto  GetHexText( std::string_view str ) -> std::string
+{
+  std::string res( str.size() * 3, ' ' );
+  char*       out = (char*)res.c_str();
+
+  for ( auto c: str )
+    out += sprintf( out, "%02x ", (unsigned char)c );
+
+  res.pop_back();
+  return res;
+}
 
 int   CheckIndex( mtc::api<structo::IContentsIndex> index )
 {
   auto  maxIndex = index->GetMaxIndex();
   auto  enBlocks = index->ListContents();
+  auto  checkRes = 0;
 
   fprintf( stdout, "index has %u entities\n", maxIndex );
 
@@ -15,7 +27,7 @@ int   CheckIndex( mtc::api<structo::IContentsIndex> index )
     auto  keyStats = index->GetKeyStats( key );
     auto  keyBlock = index->GetKeyBlock( key );
 
-    fprintf( stdout, "key '%s': type %u, count %u: ", key.c_str(), keyStats.bkType, keyStats.nCount );
+    fprintf( stdout, "type %u, count %u: key '%s': ", keyStats.bkType, keyStats.nCount, GetHexText( key ).c_str() );
 
     if ( keyBlock == nullptr )
       return fputs( "index has no corresponding data!\n", stdout ), EFAULT;
@@ -33,14 +45,15 @@ int   CheckIndex( mtc::api<structo::IContentsIndex> index )
           for ( int count = 0; count < 3 && (entry = keyBlock->Find( entry.uEntity + 1 )).uEntity != uint32_t(-1); ++count )
             fprintf( stdout, ", %u", entry.uEntity );
 
-          return fprintf( stdout, "%s\n", entry.uEntity != uint32_t(-1) ? "..." : "" ), EFAULT;
+          fprintf( stdout, "%s\n", entry.uEntity != uint32_t(-1) ? "..." : "" );
+            checkRes = EFAULT;
         }
       }
     }
 
-    fputs( "OK\n", stdout );
+    fprintf( stdout, "%s\n", checkRes == 0 ? "OK" : "FAULT" );
   }
-  return 0;
+  return checkRes;
 }
 
 int   CheckIndex( const char* path )
@@ -54,7 +67,7 @@ int   CheckIndex( const char* path )
   return CheckIndex( toCheck );
 }
 
-const char about[] = "DX-check - theck the integrity of static index\n"
+const char about[] = "structo-index-check - theck the integrity of static index\n"
   "usage: %s index-root-name\n";
 
 int   main( int argc, char* argv[] )

@@ -3,13 +3,13 @@ link_libraries(
 	DeliriX
 	${MoonyCode_LIB} mtc z)
 
-add_executable(sx-merge
+add_executable(structo-xmerge
 	merge-indices.cpp)
 
-add_executable(sx-check
+add_executable(structo-xcheck
 	index-check.cpp)
 
-add_executable(sx-stats
+add_executable(structo-xstats
 	index-stats.cpp)
 
 add_executable(sx-query

@@ -7,6 +7,5 @@
 # include "context/processor.hpp"
 # include "queries/builder.hpp"
 # include "queries/parser.hpp"
-# include "rankers.hpp"
 
 # endif   // !__structo_structo_hpp__

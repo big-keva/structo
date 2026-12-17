@@ -24,7 +24,7 @@ void  FindDocuments(
     auto    tuples = query->GetTuples( docid );
     double  weight;
 
-    if ( tuples.dwMode != tuples.None && (weight = rankers::BM25( tuples )) > 0.0 )
+    if ( !tuples.empty() && (weight = tuples.front().weight) > 0.0 )
     {
       fprintf( stdout, "\t '%s', relevance %4.2f\n",
         std::string( index->GetEntity( docid )->GetId() ).c_str(), weight );

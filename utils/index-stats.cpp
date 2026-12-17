@@ -6,7 +6,7 @@
 
 int   PrintEntities( mtc::api<structo::IContentsIndex> index )
 {
-  auto  doc_it = index->ListEntities( "" );
+  auto  doc_it = index->ListEntities( 0 );
   auto  prefix = "\n";
 
   fprintf( stdout, "[" );
